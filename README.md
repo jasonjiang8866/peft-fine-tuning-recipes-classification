@@ -1,8 +1,27 @@
 # PEFT Fine-tuning Recipes for Classification
 
-This repository contains LoRA recipes for text classification with quantized language models. The default training script uses Llama-3.2-1B-Instruct. The Qwen3.5-0.8B benchmark compares AdamW and Muon on AG News.
+Fine-tune a quantized language model for text classification with LoRA. The default recipe uses Llama-3.2-1B-Instruct. The GPU benchmarks below compare AdamW and Muon on AG News using the public Qwen3.5 text backbones.
+
+## Qwen3.5-2B optimizer results
+
+**At 200 steps, Muon won five of six fresh seeds. With 180 seconds of training, the four pairs split evenly.** Each pair ran on an RTX 4090 with the same data and a frozen 8-bit backbone. The Muon arm used Muon at `0.002` for the LoRA matrices and AdamW at `0.0002` for the classifier. The baseline used AdamW at `0.0002` for both.
+
+| Training budget per optimizer | Seeds | AdamW validation weighted F1 | Muon validation weighted F1 | Muon − AdamW (pp) | Muon wins |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 200 steps, baseline | 42–44 | 90.754% | 91.315% | +0.561 | 1/3 |
+| 200 steps, confirmation | 45–50 | 90.856% | 91.178% | +0.322 | 5/6 |
+| 180 seconds | 51–54 | 90.568% | 90.709% | +0.141 | 2/4 |
+
+At 200 steps the six-seed advantage stayed positive after dropping any one seed, and Muon took 6.81% longer per step. At 180 seconds AdamW averaged 165 steps and Muon 153.25. Omitting seed 53 put AdamW ahead by 0.346 percentage points, so the equal-time result falls short of the same quality criterion. The two budgets used different seeds.
+
+[Fixed-step results and runs](runpod/qwen/README.md#2b-baseline-and-fresh-seed-confirmation) · [Equal-time results and CPU reproduction](runpod/qwen/README.md#equal-training-time-on-qwen35-2b) · [Equal-time GPU run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962)
 
 ## Qwen3.5-0.8B optimizer results
+
+At the initial Muon learning rate of `0.02`, AdamW won all three seeds on test accuracy. A validation sweep selected `0.002` for Muon. At that rate each optimizer won one of the two confirmation seeds on validation weighted F1. The 2B experiments used this selected rate.
+
+<details>
+<summary>0.8B per-seed results and learning-rate sweep</summary>
 
 ### Fixed Muon learning rate (0.02)
 
@@ -31,6 +50,8 @@ At seed 42, Muon validation weighted F1 was 0.8599 at 0.02, 0.8648 at 0.006 and 
 | 44 | 0.8979 / 0.8780 | 0.8787 / 0.8818 | 87.89% / 88.18% |
 
 Muon led by 0.59 percentage points in mean accuracy on the previously used 1,024 test examples. Validation F1 favored a different optimizer at each seed. Mean synchronized step time was 1.011 s for AdamW and 1.107 s for Muon on the same RTX 4090. [Learning-rate screen and paired confirmation](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/45010941362)
+
+</details>
 
 ## Features
 
@@ -258,7 +279,7 @@ Trainer/Accelerate version, mixed precision, checkpoint orchestration, or
 integrations that inspect optimizer internals. Benchmark checkpoints remain
 disabled, and distributed execution is outside this runner's scope.
 
-The Llama recipe still needs its own CUDA validation. The [Qwen3.5-0.8B results](#qwen35-08b-optimizer-results) above cover the separate Qwen training profile.
+The real-GPU results above cover the Qwen3.5 profiles. CUDA validation of the Llama recipe is still pending.
 
 ## Training Results Visualization
 

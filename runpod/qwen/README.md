@@ -1,4 +1,6 @@
-# Qwen3.5-0.8B paired optimizer experiment
+# Qwen3.5 paired optimizer experiments
+
+## 0.8B baseline and learning-rate screen
 
 The manual Qwen GPU workflow loads the text backbone of the pinned public
 Qwen checkpoint and adds a four-class AG News head. The six full-attention
@@ -14,11 +16,11 @@ length 512, and omits the first 20 steps from timing. Weight and dataset revisio
 are pinned in the profiles. The artifact contains per-run timing, peak memory,
 loss, accuracy, weighted F1, trainable shapes, software versions and data hashes.
 
-For the USD 5 campaign, dispatch qwen-gpu.yml on main with confirm_paid=true.
+For the original fixed-rate comparison, dispatch qwen-gpu.yml on main with confirm_paid=true.
 Select seed-42 for one 200-step pair, seeds-43-44 for the two remaining pairs,
 or all for the three-seed matrix. A split run keeps the original arm order. Each
 scope runs both smoke restart checks first. Enter the reconciled remaining
-campaign allowance in remaining_usd.
+allowance for this allocation in remaining_usd (maximum USD 5).
 The controller requires the repository or organization Actions secret RUNPOD_API_KEY.
 It searches secure capacity globally for one 4090, 3090, or 5090 in that order,
 requires CUDA 12.8 or newer, and rejects prices above USD 2/hour. The controller
@@ -50,3 +52,191 @@ progress updates every 20 steps with process CPU time, wall time, Torch thread
 count and available cgroup v2 CPU quota/throttling counters. Compare deltas
 between samples to investigate low utilization. A timed-out run may contain
 individual results. Only a passed suite covers its selected scope.
+
+
+## Validation-selected Muon learning rate
+
+Dispatch `lr-sweep` on main for one secure RTX 4090. The single allocation
+runs both smoke restarts, then screens AdamW and Muon at 0.02, 0.006 and 0.002
+(Muon only for the latter two) using seed 42. Every full arm trains for 200
+steps on the original 8,192 rows. Screening uses 1,024 stratified rows from
+the held-out tenth of the AG News training split. The official test split is
+only evaluated during confirmation.
+
+The worker locks the Muon rate by maximum validation weighted F1, then minimum
+validation loss, then lower learning rate. Fresh paired runs on seeds 43 and
+44 evaluate both validation and the original 1,024 test examples. Those test
+examples were also used by the published fixed-rate comparison. Compare the
+two confirmation seeds separately from the exploratory seed. The controller
+recomputes the choice from artifact metrics and checks identical train and
+validation hashes across all full runs. Per-arm result files retain both sets
+of confirmation metrics. Suite summary tables use validation for this scope.
+
+Use a per-allocation allowance of USD 5 or less, including the existing USD 1
+reserve. Reconcile actual usage before another dispatch. This sweep retains
+the existing 105-minute ceiling and cleanup verification.
+
+## 2B learning-rate transfer
+
+The 2B scopes use the [pinned Qwen3.5-2B text configuration](https://huggingface.co/Qwen/Qwen3.5-2B/blob/15852e8c16360a2fea060d615a32b45270f8a8fc/config.json).
+They carry over the Muon adapter rate of 0.002 selected on 0.8B. Head AdamW
+and baseline AdamW both use 0.0002. The 24 text layers include six full-attention
+layers with q/k/v/o targets, yielding 48 trainable LoRA matrices at rank 16.
+
+| Manual scope | Work on one RTX 4090 |
+| --- | --- |
+| `2b-smoke` | Compare uninterrupted and step-6-restored runs for both optimizers over 12 steps. Use batch 8, a 512-token cap and one microbatch per step. |
+| `2b-seed-42`, `2b-seed-43`, `2b-seed-44` | Run smoke, then one paired 200-step experiment. Seed 43 runs Muon first. |
+| `2b-all` | Run smoke, then all three pairs in the same allocation. |
+
+Use the smoke artifact to inspect peak allocated/reserved memory and observed
+step times before choosing an allocation size. Smoke uses checkpoint probes,
+deterministic kernels and a smaller data subset. Its timing and peak memory
+are preliminary. A full seed pair measures the normal training path.
+Each dispatch retains the existing per-allocation budget and cleanup checks.
+
+The primary endpoint is paired validation weighted F1. Compare per-seed
+differences, then their mean over seeds 42–44. Report test accuracy and
+weighted F1 on the previously evaluated test subset as secondary endpoints.
+Report step time over the final 180 steps and peak training memory.
+Each full arm writes `predictions.json` with validation and test rows of
+`[source_row, gold_class, predicted_class]`. Source rows are zero-based in
+the pinned AG News train split for validation and test split for testing.
+The controller checks each row against the split manifest and recomputes
+accuracy and weighted F1. When combining separately dispatched seeds, check
+that the manifests and dataset digests match across artifacts.
+
+## 2B baseline and fresh-seed confirmation
+
+### Six fresh seeds at 200 steps
+
+On AG News, both optimizers fine-tuned the same Qwen3.5-2B revision for 200 steps
+per seed. Each pair used one RTX 4090 and the same training and evaluation examples.
+The table reports validation weighted F1, mean step time over steps 21–200 and peak
+allocated training memory. Differences use unrounded F1.
+
+| Seed | AdamW F1 (%) | Muon F1 (%) | Muon − AdamW (pp) | Step ms (AdamW / Muon) | GiB (AdamW / Muon) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 45 | 90.850 | 89.630 | -1.220 | 934 / 999 | 14.19 / 14.18 |
+| 46 | 91.597 | 91.897 | +0.300 | 947 / 988 | 14.59 / 14.57 |
+| 47 | 89.606 | 91.281 | +1.674 | 952 / 990 | 14.32 / 14.30 |
+| 48 | 89.981 | 90.330 | +0.349 | 1079 / 1176 | 11.89 / 11.86 |
+| 49 | 91.624 | 91.658 | +0.034 | 1104 / 1180 | 14.01 / 14.00 |
+| 50 | 91.480 | 92.272 | +0.792 | 1085 / 1182 | 14.33 / 14.31 |
+| Mean | 90.856 | 91.178 | +0.322 | 1017 / 1086 | 13.89 / 13.87 |
+
+Muon won five pairs and AdamW won one. Removing each seed in turn gave mean
+differences from +0.051 to +0.630 percentage points. These six seeds satisfied
+the prespecified quality-first rule for this fixed-step recipe. Muon took 6.81%
+longer per step. On the previously evaluated test subset, mean weighted F1 was
+88.292% for AdamW and 88.563% for Muon.
+
+Both batches ran commit `6592992e65c9eb2c569db1366e88c2ad4395a285`.
+Download the **qwen-optimizer-evidence** ZIP from each run using the filenames below.
+
+| Archive | Actions run | SHA-256 |
+| --- | --- | --- |
+| `seeds-45-47.zip` | [Seeds 45–47](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/45293779666) | `06a44aa5dc5992495757f954cd695b9b5ea9156aa277e927baef0510939a6b4e` |
+| `seeds-48-50.zip` | [Seeds 48–50](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/45293914752) | `867f6865f2d0723efa9064bc12d42bc88f1b6dc941552e65fcd6791bf8f474d3` |
+
+From the repository root, recompute the paired results from 24,576 prediction rows.
+
+```sh
+python -S runpod/qwen/paired_report.py confirmation seeds-45-47.zip seeds-48-50.zip
+```
+
+### Original three-seed baseline
+
+[Run 45059026463](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/45059026463)
+trained each arm for 200 steps on one RTX 4090. Timing averages steps 21–200.
+Memory is peak allocated training memory. Deltas use unrounded validation weighted F1.
+
+| Seed | AdamW F1 (%) | Muon F1 (%) | Muon − AdamW (pp) | Step ms (AdamW / Muon) | GiB (AdamW / Muon) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 42 | 91.519 | 91.517 | −0.001 | 1109 / 1193 | 18.02 / 18.00 |
+| 43 | 89.457 | 91.752 | +2.295 | 1108 / 1193 | 18.36 / 18.33 |
+| 44 | 91.286 | 90.675 | −0.611 | 1099 / 1194 | 17.56 / 17.55 |
+| Mean | 90.754 | 91.315 | +0.561 | 1105 / 1193 | 17.98 / 17.96 |
+
+Omitting seed 43 gives −0.306 pp. On the previously evaluated test subset,
+mean weighted F1 was 88.615% for AdamW and 89.320% for Muon.
+
+From the repository root, use Python 3.9+ to check the original Actions artifact
+ZIP and reproduce the table on CPU. The ZIP contains the allocation, worker and
+cleanup records. Its SHA-256 is
+`f4988a52bfcba16ec1fd19244ddf45e04075f70382c15076e37cd8a27d598ee6`.
+
+```sh
+python -S runpod/qwen/paired_report.py baseline baseline.zip
+```
+
+For confirmation, run the manual scopes `2b-seeds-45-47` and `2b-seeds-48-50`
+sequentially at the same commit. Use one RTX 4090 per batch and the same
+200-step recipe as the baseline. Odd seeds run Muon first and even seeds run
+AdamW first. Both batches start with the existing seed-42 checkpoint smoke.
+The previous three-pair allocation lasted 62.27 minutes at USD 0.89/hour.
+Allow USD 3 per batch including the USD 1 reserve. The runtime allowed by that
+budget varies with the live rate and tops out at 105 minutes.
+
+```sh
+python -S runpod/qwen/paired_report.py confirmation seeds-45-47.zip seeds-48-50.zip
+```
+
+Use the six new seeds for the primary analysis. For each seed, subtract AdamW
+validation weighted F1 from Muon validation weighted F1. Report the mean
+difference in percentage points, win/tie/loss counts on unrounded scores, and
+the range of the six leave-one-seed-out means. Recommend Muon as a
+quality-first option if the mean and every leave-one-out mean are positive.
+This is a sensitivity check across training seeds. Record step cost, peak
+memory and secondary test metrics alongside it. The CPU report verifies
+per-example predictions against the manifests, recomputes accuracy and
+weighted F1, and checks dataset and manifest hashes against the accepted baseline.
+
+## Equal training time on Qwen3.5-2B
+
+All eight runs on one RTX 4090 reached 180 seconds of synchronized training before the 200-step limit. The primary metric was validation weighted F1. A positive difference in the table favors Muon.
+
+| Seed | AdamW F1 (%) | Muon F1 (%) | Muon − AdamW (pp) | Steps (AdamW / Muon) | Training seconds (AdamW / Muon) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 51 | 91.134 | 90.770 | -0.363 | 164 / 153 | 180.60 / 180.22 |
+| 52 | 90.580 | 90.853 | +0.273 | 166 / 153 | 180.72 / 180.65 |
+| 53 | 88.717 | 90.319 | +1.602 | 165 / 154 | 180.72 / 180.88 |
+| 54 | 91.842 | 90.895 | -0.947 | 165 / 153 | 180.77 / 181.15 |
+
+Muon averaged 90.709% validation weighted F1 and AdamW 90.568% (+0.141 percentage points). Each won two seeds. Dropping one seed at a time gave mean differences from −0.346 to +0.504 points. Dropping seed 53 reversed the sign, so these four pairs do not establish a consistent Muon advantage at 180 seconds.
+
+AdamW averaged 1,095 ms per step and Muon 1,179 ms (+7.68%), including warmup. On the previously evaluated test subset, weighted F1 averaged 87.770% for AdamW and 88.000% for Muon. Mean test accuracy was 87.744% and 88.013%, respectively.
+
+The 12-step checkpoint tests for both optimizers reproduced the uninterrupted runs with zero maximum tensor difference. The Pod in `EUR-IS-2` was confirmed deleted 56.60 minutes after the allocation request. At USD 0.89/hour, estimated GPU cost was USD 0.84.
+
+Download the **qwen-optimizer-evidence** artifact as `equal-time.zip` from [run 46126970962](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962). The source commit was `2ee3900c3f1db8bbaadce4b07a3882708576a685`. The archive SHA-256 is `936eda725d88c2f26c0f4dd12f1be1e910959a025b917f82184e00fb2859b097`. The CPU command below checks all 16,384 validation and test predictions against their manifests.
+
+### Equal-time protocol
+
+The manual scope `2b-equal-time-180s` uses fresh seeds 51–54. Odd seeds start with Muon and
+even seeds start with AdamW. The data, model revision, batch size and
+200-step linear learning-rate schedule match the fixed-step protocol.
+
+The timer includes every optimizer step from step 1 and all gradient
+accumulation within each step. Finish the first step that reaches 180 seconds,
+then evaluate on the original validation and test manifests. The report records
+the actual step count, cumulative step time including the final step, whole
+training-loop wall time, and end-of-training predictions. Loading and evaluation
+are outside the step budget. An arm that finishes 200 steps below 180 seconds
+is recorded as `step_limit`. If any arm misses the target the report lists the
+individual results and marks the four-pair comparison incomplete.
+
+Use at most USD 3 for the allocation, including USD 1 for extras. The controller
+reserves five minutes for cleanup within a 90-minute allocation window and
+shortens the work window when required by the live hourly price. To reproduce
+the report from the workflow's evidence ZIP, run this from the repository root.
+
+```sh
+python -S runpod/qwen/paired_report.py equal-time equal-time.zip
+```
+
+The primary endpoint is the four-seed mean of paired validation weighted F1
+differences (Muon minus AdamW, in percentage points). Report wins, ties, losses
+and the leave-one-seed-out range. Extend the quality-first recommendation to
+this budget only when the mean and all four leave-one-out means are positive.
+Test weighted F1 and accuracy are secondary.

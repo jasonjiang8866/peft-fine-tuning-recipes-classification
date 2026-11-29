@@ -1,4 +1,4 @@
-"""One manual allocation for the USD 5 Qwen optimizer comparison."""
+"""One budgeted manual allocation for the Qwen optimizer comparison."""
 import hashlib
 import json
 import math
@@ -10,7 +10,8 @@ import sys
 import time
 from urllib.parse import quote
 
-from profiles import profile
+from step_budget import verify_timed_arm
+from profiles import EQUAL_TIME, TWO_B_SEEDS, SWEEP, profile, select_rate, stages_for, sweep_profile
 from provider import REPOSITORY, Runpod, budget, finite, identity, request
 
 OUT = Path("qwen-evidence")
@@ -30,8 +31,8 @@ def save(name, data):
     tmp.replace(p)
 
 
-def select(api):
-    for gpu in GPUS:
+def select(api, gpus=GPUS):
+    for gpu in gpus:
         catalog = api.call("/catalog/gpus/" + quote(gpu, safe="") +
                            "?include=AVAILABILITY&product=POD&cloud=SECURE&count=1&minCudaVersion=12.8")
         rate = catalog.get("price", {}).get("secure")
@@ -67,13 +68,40 @@ def cleanup(api):
     raise RuntimeError("Pod absence unverified")
 
 
-def allocation_minutes(remaining, rate):
+def allocation_minutes(remaining, rate, scope=None):
     if not finite(remaining, .01) or remaining > 5 or not finite(rate, .001) or rate > RATE_CAP:
         raise ValueError("Invalid experiment allowance or hourly rate")
-    minutes = min(105, math.floor((remaining - EXTRAS_USD) * 60 / rate) - CLEANUP_MINUTES)
+    limit = 105
+    if scope == EQUAL_TIME:
+        if remaining > 3:
+            raise ValueError("Equal-time allowance exceeds USD 3")
+        limit = 90 - CLEANUP_MINUTES
+    minutes = min(limit, math.floor((remaining - EXTRAS_USD) * 60 / rate) - CLEANUP_MINUTES)
     if minutes < 1:
         raise ValueError("Remaining allowance cannot fund allocation and cleanup")
     return minutes
+
+
+def verify_predictions(examples, predictions, metrics, count):
+    # Source row IDs refer to the pinned AG News train or test split.
+    if len(examples) != count or len(predictions) != count or len({x[0] for x in examples}) != count:
+        raise ValueError("Missing or duplicate prediction rows")
+    confusion = [[0] * 4 for _ in range(4)]
+    for (row_id, label), (pred_id, pred_label, predicted) in zip(examples, predictions):
+        if ((pred_id, pred_label) != (row_id, label) or type(row_id) is not int or row_id < 0
+                or type(label) is not int or type(predicted) is not int
+                or label not in range(4) or predicted not in range(4)):
+            raise ValueError("Prediction example identity or class mismatch")
+        confusion[label][predicted] += 1
+    correct = sum(confusion[i][i] for i in range(4))
+    weighted_f1 = 0.0
+    for i, row in enumerate(confusion):
+        support = sum(row)
+        if support:
+            weighted_f1 += support * 2 * row[i] / (support + sum(r[i] for r in confusion))
+    if not (math.isclose(correct / count, metrics["eval_accuracy"], abs_tol=1e-10)
+            and math.isclose(weighted_f1 / count, metrics["eval_f1"], abs_tol=1e-10)):
+        raise ValueError("Prediction metrics disagree with Trainer")
 
 
 def verify(result, sha, pod, scope="all"):
@@ -85,26 +113,49 @@ def verify(result, sha, pod, scope="all"):
             raise ValueError("Result checksum mismatch")
     def read(key):
         return json.loads(files[key]["text"])
-    for stage in ("smoke", "performance"):
-        cfg = profile(stage, scope)
+    shared_hashes = {}
+    for stage in stages_for(scope):
+        if scope == SWEEP:
+            selected = select_rate(read) if stage == "confirmation" else None
+            cfg = sweep_profile(stage, selected)
+        else:
+            cfg = profile(stage, scope)
         if read(f"{stage}/status.json")["status"] != "passed":
             raise ValueError("Incomplete suite")
         expected_hashes = read(f"{stage}/resolved-config.json")["data_sha256"]
-        if not all(re.fullmatch("[0-9a-f]{64}", expected_hashes[key]) for key in ("train", "test")):
+        splits = cfg.get("eval_splits", ["test"])
+        if (set(expected_hashes) != {"train", *splits}
+                or not all(re.fullmatch("[0-9a-f]{64}", h) for h in expected_hashes.values())):
             raise ValueError("Missing dataset hash")
+        if scope == SWEEP and stage != "smoke":
+            for split, digest in expected_hashes.items():
+                if shared_hashes.setdefault(split, digest) != digest:
+                    raise ValueError("Data changed across sweep stages")
         for seed in cfg["seeds"]:
-            for mode in ("adamw", "muon"):
+            for mode in cfg.get("modes", ("adamw", "muon")):
                 prefix = f"{stage}/{mode}-{seed}"
                 row = read(prefix + "/result.json")
+                timed = "step_budget_seconds" in cfg
+                eligible = verify_timed_arm(row, cfg) if timed else stage != "smoke"
                 if (row["mode"] != mode or row["seed"] != seed or row["status"] != "passed"
                         or any(cfg[k] != row["config"][k] for k in cfg)
-                        or row["global_steps"] != cfg["max_steps"]
+                        or (not timed and row["global_steps"] != cfg["max_steps"])
                         or row["config"]["data_sha256"] != expected_hashes
-                        or row["performance_eligible"] != (stage == "performance")
+                        or row["performance_eligible"] is not eligible
                         or not row["integration"]["bf16_autocast_observed"]
                         or row["integration"]["int8_linear_layers"] < 1
-                        or row["timing"]["timed_steps"] != cfg["max_steps"] - cfg["skip_steps"]):
+                        or row["timing"]["timed_steps"] != row["global_steps"] - cfg["skip_steps"]):
                     raise ValueError("Incomplete training evidence: " + prefix)
+                if scope == SWEEP or scope in TWO_B_SEEDS:
+                    if ("test" in row) != ("test" in splits) or any(
+                            not math.isfinite(row[split][key]) for split in splits
+                            for key in ("eval_loss", "eval_accuracy", "eval_f1")):
+                        raise ValueError("Unexpected sweep evaluation evidence")
+                if cfg.get("save_predictions"):
+                    predictions = read(prefix + "/predictions.json")
+                    for split in splits:
+                        verify_predictions(read(f"{stage}/{split}-examples.json"), predictions[split],
+                                           row[split], cfg["eval_samples"])
                 if stage == "smoke" and read(prefix + "-resumed/resume-comparison.json")["status"] != "passed":
                     raise ValueError("Resume comparison failed")
 
@@ -118,10 +169,11 @@ def run(api):
     if any(p.get("env", {}).get("BENCH_OWNER") == REPOSITORY for p in api.listing("/pods","pods")):
         raise RuntimeError("An owned Pod already exists")
     scope = os.environ.get("QWEN_SCOPE", "all")
-    profile("performance", scope)
+    if scope != SWEEP:
+        profile(stages_for(scope)[-1], scope)
     remaining = float(os.environ["QWEN_REMAINING_USD"])
-    gpu, rate, regions = select(api)
-    minutes = allocation_minutes(remaining, rate)
+    gpu, rate, regions = select(api, GPUS[:1] if scope == SWEEP or scope in TWO_B_SEEDS else GPUS)
+    minutes = allocation_minutes(remaining, rate, scope)
     save("budget.json", budget(api, reserve=remaining))
     state = dict(started=time.time(), gpu=gpu, rate=rate, regions=regions, image=IMAGE, sha=sha,
                  scope=scope, remaining_usd=remaining, allocation_minutes=minutes)
@@ -145,7 +197,7 @@ def run(api):
         raise RuntimeError("Allocated GPU or rate outside approved bounds")
     state.update(rate=detail["cost"], region=detail["dataCenterId"])
     save("allocation.json", state)
-    state["allocation_minutes"] = allocation_minutes(remaining, state["rate"])
+    state["allocation_minutes"] = allocation_minutes(remaining, state["rate"], scope)
     save("allocation.json", state)
     last_progress = None
     while time.time() < state["started"] + state["allocation_minutes"] * 60:
@@ -158,7 +210,7 @@ def run(api):
             save("worker.json", result)
             progress = [result["stage"]]
             for path, record in sorted(result["files"].items()):
-                if re.fullmatch(r"performance/(adamw|muon)-[0-9]+/progress.json", path):
+                if re.fullmatch(r"(performance|screen-[0-9]+|confirmation)/(adamw|muon)-[0-9]+/progress.json", path):
                     row = json.loads(record["text"])
                     progress.append((path.split("/")[1], row["phase"], row["step"]))
             if progress != last_progress:

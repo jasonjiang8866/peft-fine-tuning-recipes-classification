@@ -4,16 +4,16 @@ on:
     inputs:
       scope:
         type: choice
-        description: Performance pairs after both smoke checks
-        options: [seed-42, seeds-43-44, all]
+        description: Benchmark scope and model size (unprefixed scopes use 0.8B)
+        options: [seed-42, seeds-43-44, all, lr-sweep, 2b-smoke, 2b-seed-42, 2b-seed-43, 2b-seed-44, 2b-all, 2b-seeds-45-47, 2b-seeds-48-50, 2b-equal-time-180s]
         default: seed-42
       remaining_usd:
         type: string
         required: true
-        description: Remaining campaign dollars including cleanup and extras (reconcile before each dispatch)
+        description: Per-allocation allowance including cleanup and extras (at most USD 5 and within remaining campaign funds)
       confirm_paid:
         type: boolean
-        description: One new allocation within the USD 5 total experiment budget
+        description: Approve one budgeted allocation
         default: false
 permissions:
   contents: read
