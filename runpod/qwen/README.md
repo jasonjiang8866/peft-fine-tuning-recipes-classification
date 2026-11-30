@@ -194,9 +194,26 @@ weighted F1, and checks dataset and manifest hashes against the accepted baselin
 
 ## Equal training time on Qwen3.5-2B
 
-Does the fixed-step quality gain persist at 180 seconds of synchronized
-optimizer-step time per arm? The manual scope `2b-equal-time-180s` uses
-one RTX 4090 and four fresh seeds (51–54). Odd seeds start with Muon and
+All eight runs on one RTX 4090 reached 180 seconds of synchronized training before the 200-step limit. The primary metric was validation weighted F1. A positive difference in the table favors Muon.
+
+| Seed | AdamW F1 (%) | Muon F1 (%) | Muon − AdamW (pp) | Steps (AdamW / Muon) | Training seconds (AdamW / Muon) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 51 | 91.134 | 90.770 | -0.363 | 164 / 153 | 180.60 / 180.22 |
+| 52 | 90.580 | 90.853 | +0.273 | 166 / 153 | 180.72 / 180.65 |
+| 53 | 88.717 | 90.319 | +1.602 | 165 / 154 | 180.72 / 180.88 |
+| 54 | 91.842 | 90.895 | -0.947 | 165 / 153 | 180.77 / 181.15 |
+
+Muon averaged 90.709% validation weighted F1 and AdamW 90.568% (+0.141 percentage points). Each won two seeds. Dropping one seed at a time gave mean differences from −0.346 to +0.504 points. Dropping seed 53 reversed the sign, so these four pairs do not establish a consistent Muon advantage at 180 seconds.
+
+AdamW averaged 1,095 ms per step and Muon 1,179 ms (+7.68%), including warmup. On the previously evaluated test subset, weighted F1 averaged 87.770% for AdamW and 88.000% for Muon. Mean test accuracy was 87.744% and 88.013%, respectively.
+
+The 12-step checkpoint tests for both optimizers reproduced the uninterrupted runs with zero maximum tensor difference. The Pod in `EUR-IS-2` was confirmed deleted 56.60 minutes after the allocation request. At USD 0.89/hour, estimated GPU cost was USD 0.84.
+
+Download the **qwen-optimizer-evidence** artifact as `equal-time.zip` from [run 46126970962](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962). The source commit was `2ee3900c3f1db8bbaadce4b07a3882708576a685`. The archive SHA-256 is `936eda725d88c2f26c0f4dd12f1be1e910959a025b917f82184e00fb2859b097`. The CPU command below checks all 16,384 validation and test predictions against their manifests.
+
+### Equal-time protocol
+
+The manual scope `2b-equal-time-180s` uses fresh seeds 51–54. Odd seeds start with Muon and
 even seeds start with AdamW. The data, model revision, batch size and
 200-step linear learning-rate schedule match the fixed-step protocol.
 
