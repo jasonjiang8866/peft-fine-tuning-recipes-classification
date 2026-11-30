@@ -240,3 +240,31 @@ differences (Muon minus AdamW, in percentage points). Report wins, ties, losses
 and the leave-one-seed-out range. Extend the quality-first recommendation to
 this budget only when the mean and all four leave-one-out means are positive.
 Test weighted F1 and accuracy are secondary.
+
+## Compare both training budgets on seeds 51–54
+
+The previous 200-step confirmation used seeds 45–50. To compare how the
+stopping rule affects the observed optimizer gap on the same seeds, use the
+manual scope `2b-matched-200-steps`. It runs AdamW and Muon for 200 steps each
+on seeds 51–54, with the same starting order, AG News examples, model revision
+and 200-step learning-rate schedule as the archived 180-second runs. Timing
+includes every step from step 1. The eight fresh runs use one RTX 4090 with a
+USD 3 allowance including the USD 1 reserve, and a 90-minute allocation limit
+including cleanup.
+
+Save the original **qwen-optimizer-evidence** ZIP as `equal-time.zip` and the
+new scope's artifact as `matched-200.zip`. Run this command on CPU from the
+repository root. [Original 180-second artifact and run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962)
+
+```sh
+python -S runpod/qwen/paired_report.py matched-budgets equal-time.zip matched-200.zip
+```
+
+For each seed, the report computes the validation weighted F1 gap (Muon minus
+AdamW) under each budget, then subtracts the 180-second gap from the 200-step
+gap. A positive change means the 200-step result was more favorable to Muon.
+Read the four-seed mean alongside the per-seed changes and the range obtained
+by dropping one seed at a time. The report also includes actual steps, training
+times and secondary test scores for each optimizer. The two budgets use
+independent runs on separate allocations, and the 180-second outcomes were
+already known when these seeds were selected. Treat the comparison as exploratory.

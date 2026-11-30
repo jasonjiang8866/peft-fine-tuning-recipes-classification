@@ -10,8 +10,8 @@ import sys
 import time
 from urllib.parse import quote
 
-from step_budget import verify_timed_arm
-from profiles import EQUAL_TIME, TWO_B_SEEDS, SWEEP, profile, select_rate, stages_for, sweep_profile
+from step_budget import verify_fixed_arm, verify_timed_arm
+from profiles import EQUAL_TIME, MATCHED_FIXED, TWO_B_SEEDS, SWEEP, profile, select_rate, stages_for, sweep_profile
 from provider import REPOSITORY, Runpod, budget, finite, identity, request
 
 OUT = Path("qwen-evidence")
@@ -72,9 +72,9 @@ def allocation_minutes(remaining, rate, scope=None):
     if not finite(remaining, .01) or remaining > 5 or not finite(rate, .001) or rate > RATE_CAP:
         raise ValueError("Invalid experiment allowance or hourly rate")
     limit = 105
-    if scope == EQUAL_TIME:
+    if scope in (EQUAL_TIME, MATCHED_FIXED):
         if remaining > 3:
-            raise ValueError("Equal-time allowance exceeds USD 3")
+            raise ValueError("Experiment allowance exceeds USD 3")
         limit = 90 - CLEANUP_MINUTES
     minutes = min(limit, math.floor((remaining - EXTRAS_USD) * 60 / rate) - CLEANUP_MINUTES)
     if minutes < 1:
@@ -146,6 +146,8 @@ def verify(result, sha, pod, scope="all"):
                         or row["integration"]["int8_linear_layers"] < 1
                         or row["timing"]["timed_steps"] != row["global_steps"] - cfg["skip_steps"]):
                     raise ValueError("Incomplete training evidence: " + prefix)
+                if scope == MATCHED_FIXED and stage == "performance":
+                    verify_fixed_arm(row, cfg)
                 if scope == SWEEP or scope in TWO_B_SEEDS:
                     if ("test" in row) != ("test" in splits) or any(
                             not math.isfinite(row[split][key]) for split in splits

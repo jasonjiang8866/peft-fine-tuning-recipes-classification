@@ -1,4 +1,5 @@
 """CPU checks for combining the two confirmation batches."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -21,7 +22,8 @@ class PairedReportTests(unittest.TestCase):
         self.verify = verifier.start()
         self.addCleanup(verifier.stop)
 
-    def batch(self, scope, commit="a", hashes=None, missing_arm=False, below_target=None):
+    def batch(self, scope, commit="a", hashes=None, missing_arm=False, below_target=None,
+              runtime="2.9", recipe=None):
         files = {}
 
         def add(path, value):
@@ -38,16 +40,24 @@ class PairedReportTests(unittest.TestCase):
                     continue
                 scores = {"eval_accuracy": .75, "eval_f1": .75 + (.01 if mode == "muon" else 0)}
                 row = {
-                    "environment": {"gpu": gpu, "git_commit": commit},
+                    "environment": {"gpu": gpu, "git_commit": commit, "git_dirty": False, "python": "3.12",
+                                    "cuda_runtime": "12.8", "versions": {"torch": runtime}},
+                    "config": dict(recipe or {}, data_root=f"/{commit}/data"),
                     "validation": scores, "test": scores,
                     "timing": {"mean_ms": 101 if mode == "muon" else 100},
                     "peak_cuda": {"train": {"allocated_mib": 1024}},
                 }
                 if scope == paired.EQUAL_TIME:
+                    row["config"]["step_budget_seconds"] = 180
                     missed = (seed, mode) == below_target
                     row.update(global_steps=200 if missed else 170, train_wall_seconds=185,
                                step_budget={"elapsed_seconds": 175 if missed else 180.3,
                                             "outcome": "step_limit" if missed else "reached"})
+                if scope == paired.MATCHED_FIXED:
+                    row.update(global_steps=200, step_time_ms=[{"step": i+1, "ms": 1000} for i in range(200)],
+                               train_wall_seconds=201)
+                    if mode == "muon":
+                        scores["eval_f1"] += {51: .02, 52: 0, 53: -.01, 54: .03}[seed]
                 add(f"{mode}-{seed}/result.json", row)
                 runs.append({"seed": seed, "mode": mode})
         add("summary.json", {"runs": runs})
@@ -92,3 +102,27 @@ class PairedReportTests(unittest.TestCase):
         for options, message in (({"hashes": {}}, "dataset differs"), ({"missing_arm": True}, "arm")):
             with self.assertRaisesRegex(ValueError, message):
                 paired.report("confirmation", [self.batch(first, **options)])
+
+    def test_matched_budgets_difference_of_paired_gaps(self):
+        timed = self.batch(paired.EQUAL_TIME, commit="archived")
+        fixed = self.batch(paired.MATCHED_FIXED, commit="companion")
+        with patch.object(paired, "EQUAL_TIME_SHA256", hashlib.sha256(timed.read_bytes()).hexdigest()):
+            result = paired.report("matched-budgets", [timed, fixed])
+            self.assertEqual((result["equal_time_commit"], result["fixed_steps_commit"]), ("archived", "companion"))
+            self.assertEqual([p["seed"] for p in result["pairs"]], [51, 52, 53, 54])
+            for p, change in zip(result["pairs"], [2, 0, -1, 3]):
+                self.assertAlmostEqual(p["validation_gap_change_pp"], change)
+            self.assertAlmostEqual(result["mean_equal_time_gap_pp"], 1.)
+            self.assertAlmostEqual(result["mean_fixed_steps_gap_pp"], 2.)
+            self.assertAlmostEqual(result["mean_validation_gap_change_pp"], 1.)
+            lo, hi = result["leave_one_seed_out_gap_change_range_pp"]
+            self.assertAlmostEqual(lo, 1/3)
+            self.assertAlmostEqual(hi, 5/3)
+            for paths in ([timed], [fixed, timed], [timed, timed], [timed, self.batch("2b-all")]):
+                with self.assertRaises(ValueError):
+                    paired.report("matched-budgets", paths)
+            for drift in ({"runtime": "other"}, {"recipe": {"batch_size": 99}}):
+                with self.assertRaisesRegex(ValueError, "recipes or runtime"):
+                    paired.report("matched-budgets", [timed, self.batch(paired.MATCHED_FIXED, **drift)])
+        with self.assertRaisesRegex(ValueError, "original equal-time ZIP"):
+            paired.report("matched-budgets", [timed, fixed])
