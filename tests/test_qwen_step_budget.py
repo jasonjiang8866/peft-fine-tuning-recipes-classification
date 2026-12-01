@@ -2,7 +2,7 @@
 import copy
 import unittest
 from runpod.qwen.profiles import EQUAL_TIME, profile
-from runpod.qwen.step_budget import step_budget_result, verify_timed_arm
+from runpod.qwen.step_budget import step_budget_result, verify_fixed_arm, verify_timed_arm
 
 
 def trace(durations):
@@ -39,3 +39,18 @@ class EqualTimeTests(unittest.TestCase):
         wrong_schedule["lr_trace"][-1]["lr"] = [0., 0.]
         with self.assertRaisesRegex(ValueError, "schedule"):
             verify_timed_arm(wrong_schedule, config)
+
+    def test_matched_fixed_trace_and_schedule(self):
+        config = dict(max_steps=3, warmup_ratio=.1, learning_rate=.01)
+        row = dict(mode="adamw", global_steps=3, start_step=0, resumed_from=None, config=config,
+                   step_time_ms=trace([900, 1000, 1100]), train_wall_seconds=3.1,
+                   timing={"mean_ms": 1000},
+                   lr_trace=[{"step": i, "lr": [lr]} for i, lr in enumerate([.01, .005, 0], 1)])
+        verify_fixed_arm(row, config)
+        for edits in (dict(global_steps=2), dict(start_step=1), dict(resumed_from="checkpoint"),
+                      dict(step_time_ms=trace([1000]*2)), dict(step_time_ms=trace([1, 2, float("nan")])),
+                      dict(step_time_ms=trace([900, 1000, 1100])[::-1]), dict(timing={"mean_ms": 900}),
+                      dict(train_wall_seconds=2.5), dict(step_budget={}),
+                      dict(config=dict(config, step_budget_seconds=180)), dict(lr_trace=[])):
+            with self.subTest(edits=edits), self.assertRaises(ValueError):
+                verify_fixed_arm(dict(row, **edits), config)

@@ -1,5 +1,6 @@
 """Reproduce fixed-step and equal-time Qwen3.5-2B comparisons on CPU."""
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -7,7 +8,7 @@ from statistics import mean
 from zipfile import BadZipFile, ZipFile
 
 from controller import IMAGE, verify
-from profiles import CONFIRMATION_SEEDS, EQUAL_TIME, TWO_B_SEEDS
+from profiles import BUDGET_SEEDS, CONFIRMATION_SEEDS, EQUAL_TIME, MATCHED_FIXED, TWO_B_SEEDS
 
 # Identities from the accepted 2b-all artifact (Actions run 45059026463).
 DATA_SHA256 = {
@@ -19,10 +20,12 @@ MANIFEST_SHA256 = {
     "validation": "8b4d9d06c0397e321df76891642c2f51f05d161a38f555286e442e407470d25d",
     "test": "04dd9622ffff9ebf60543e0b75b820faeb3c2aa02fedb68cbdea6147c5f9537e",
 }
+# Original equal-time evidence, Actions run 46126970962.
+EQUAL_TIME_SHA256 = "936eda725d88c2f26c0f4dd12f1be1e910959a025b917f82184e00fb2859b097"
 MODES = ("adamw", "muon")
 
 
-def read_batch(path, expected_scopes):
+def read_batch(path, expected_scopes, *, matched_signatures=None):
     with ZipFile(path) as archive:
         allocation = json.loads(archive.read("allocation.json"))
         worker = json.loads(archive.read("worker.json"))
@@ -60,6 +63,14 @@ def read_batch(path, expected_scopes):
             env = row["environment"]
             if env["git_commit"] != allocation["sha"] or env["gpu"] != allocation["gpu"]:
                 raise ValueError(f"{mode}-{seed}: training provenance mismatch")
+            if matched_signatures is not None:
+                if env["git_dirty"] is not False:
+                    raise ValueError("Matched-budget training requires a clean checkout")
+                # Only the stopping policy and local cache bookkeeping may differ.
+                recipe = {k: v for k, v in row["config"].items()
+                          if k not in ("step_budget_seconds", "data_root", "data_fingerprints")}
+                stack = [env["python"], env["cuda_runtime"], env["versions"]]
+                matched_signatures.add(json.dumps([recipe, stack], sort_keys=True))
             timing = row["timing"]["mean_ms"]
             peak = row["peak_cuda"]["train"]["allocated_mib"]
             if not all(math.isfinite(v) and v > 0 for v in (timing, peak)):
@@ -71,6 +82,10 @@ def read_batch(path, expected_scopes):
                 "step_ms": timing,
                 "train_peak_gib": peak / 1024,
             }
+            if scope == MATCHED_FIXED:
+                pair[mode].update(global_steps=row["global_steps"],
+                                  step_seconds=math.fsum(s["ms"] for s in row["step_time_ms"]) / 1000,
+                                  train_wall_seconds=row["train_wall_seconds"])
             if scope == EQUAL_TIME:
                 budget = row["step_budget"]
                 pair[mode].update(global_steps=row["global_steps"], step_seconds=budget["elapsed_seconds"],
@@ -83,7 +98,42 @@ def read_batch(path, expected_scopes):
     return scope, allocation["sha"], pairs
 
 
+def matched_budgets(paths):
+    """Compare validation gaps at two budgets on the same four training seeds."""
+    if len(paths) != 2:
+        raise ValueError("Expected original equal-time ZIP followed by matched 200-step ZIP")
+    timed_path, fixed_path = map(Path, paths)
+    if hashlib.sha256(timed_path.read_bytes()).hexdigest() != EQUAL_TIME_SHA256:
+        raise ValueError("First archive must be the original equal-time ZIP from run 46126970962")
+    signatures = set()
+    _, timed_commit, timed_pairs = read_batch(timed_path, {EQUAL_TIME}, matched_signatures=signatures)
+    _, fixed_commit, fixed_pairs = read_batch(fixed_path, {MATCHED_FIXED}, matched_signatures=signatures)
+    if len(signatures) != 1:
+        raise ValueError("Matched-budget training recipes or runtime versions differ")
+    if any(tuple(p["seed"] for p in batch) != BUDGET_SEEDS for batch in (timed_pairs, fixed_pairs)):
+        raise ValueError("Expected every matched seed in both budgets")
+
+    pairs = []
+    for timed, fixed in zip(timed_pairs, fixed_pairs):
+        if "below_target" in timed:
+            raise ValueError("Missing equal-time target")
+        change = fixed["validation_delta_pp"] - timed["validation_delta_pp"]
+        pairs.append({"seed": fixed["seed"], "equal_time": timed, "fixed_steps": fixed,
+                      "validation_gap_change_pp": change})
+    changes = [p["validation_gap_change_pp"] for p in pairs]
+    leave_one_out = [mean(v for j, v in enumerate(changes) if j != i) for i in range(len(changes))]
+    return {"cohort": "matched-budgets", "equal_time_commit": timed_commit, "fixed_steps_commit": fixed_commit,
+            "equal_time_archive_sha256": EQUAL_TIME_SHA256,
+            "fixed_steps_archive_sha256": hashlib.sha256(fixed_path.read_bytes()).hexdigest(),
+            "pairs": pairs, "mean_equal_time_gap_pp": mean(p["validation_delta_pp"] for p in timed_pairs),
+            "mean_fixed_steps_gap_pp": mean(p["validation_delta_pp"] for p in fixed_pairs),
+            "mean_validation_gap_change_pp": mean(changes),
+            "leave_one_seed_out_gap_change_range_pp": [min(leave_one_out), max(leave_one_out)]}
+
+
 def report(cohort, paths):
+    if cohort == "matched-budgets":
+        return matched_budgets(paths)
     scopes = {"baseline": {"2b-all"}, "confirmation": set(CONFIRMATION_SEEDS), "equal-time": {EQUAL_TIME}}
     remaining = scopes[cohort]
     commits = set()
@@ -121,7 +171,7 @@ def report(cohort, paths):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cohort", choices=["baseline", "confirmation", "equal-time"])
+    parser.add_argument("cohort", choices=["baseline", "confirmation", "equal-time", "matched-budgets"])
     parser.add_argument("archives", type=Path, nargs="+")
     args = parser.parse_args()
     try:
