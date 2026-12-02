@@ -14,7 +14,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from runpod.qwen.profiles import QWEN_TEXT_MODELS
+from runpod.qwen.host_speed import PROBE_STEP, smoke_speed, work_window
+from runpod.qwen.profiles import BUDGET_SEEDS, MATCHED_FIXED, QWEN_TEXT_MODELS
 from runpod.qwen.step_budget import step_budget_result
 
 
@@ -24,6 +25,14 @@ def write_json(path, value):
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
     temporary.replace(path)
+
+
+def check_smoke_speed(output, mode, rows):
+    speed = smoke_speed(mode, rows)
+    write_json(output / "smoke-speed.json", speed)
+    if not speed["passed"]:
+        raise RuntimeError(f"Slow {mode} smoke steps: {speed['median_ms']:.0f} ms "
+                           f"exceeds {speed['limit_ms']:.0f} ms")
 
 
 def read_config(path):
@@ -240,6 +249,7 @@ def worker(c, output, mode, seed, resume=None):
     if any(p.device.type != "cuda" for p in model.parameters()):
         raise RuntimeError("CPU/disk offload is not allowed for this comparison")
     smoke = c["checkpoint_step"] > 0
+    probe_host = smoke and not resume and os.environ.get("QWEN_SCOPE") == MATCHED_FIXED
     before = {n: p.detach().cpu().clone() for n, p in model.named_parameters()
               if p.requires_grad} if smoke else {}
     load_peak = torch.cuda.max_memory_allocated() / 2**20
@@ -310,6 +320,8 @@ def worker(c, output, mode, seed, resume=None):
                     lrs[0] * c["learning_rate"], lrs[1] * c["muon_lr"], abs_tol=1e-12):
                 raise RuntimeError("Muon/head LR ratio changed")
             self.lrs.append({"step": state.global_step, "lr": lrs})
+            if probe_host and state.global_step == PROBE_STEP:
+                check_smoke_speed(output, mode, run.callback.times)
             if progress_enabled and state.global_step % 20 == 0:
                 progress("training", state.global_step)
 
@@ -543,6 +555,13 @@ def suite(config, output):
                     records[-1]["step_budget"] = report["step_budget"]
                     records[-1]["global_steps"] = report["global_steps"]
                 print(f"PASS {mode} seed={seed}; results: {run_dir}", flush=True)
+        if c["checkpoint_step"] and os.environ.get("QWEN_SCOPE") == MATCHED_FIXED:
+            medians = {r["mode"]: json.loads((Path(r["path"]) / "smoke-speed.json").read_text())["median_ms"]
+                       for r in records}
+            window = work_window(medians, len(BUDGET_SEEDS), time.time(), float(os.environ["QWEN_WORK_DEADLINE"]))
+            write_json(output / "work-window.json", window)
+            if not window["passed"]:
+                raise RuntimeError("Insufficient work time for eight matched arms after smoke")
         summarize(output, records, split)
         write_json(output / "status.json", {"status": "passed"})
     except Exception as error:

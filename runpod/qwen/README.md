@@ -268,3 +268,31 @@ by dropping one seed at a time. The report also includes actual steps, training
 times and secondary test scores for each optimizer. The two budgets use
 independent runs on separate allocations, and the 180-second outcomes were
 already known when these seeds were selected. Treat the comparison as exploratory.
+
+### Check that the eight runs fit on the allocated host
+
+The matched scope requests the original 180-second run's region, `EUR-IS-2`,
+when the live catalog shows capacity there. Otherwise it sends the available
+regions. Both optimizers in each seed pair run on the same RTX 4090.
+
+On step 8 of each uninterrupted seed-42 smoke run, the worker saves the median
+time for synchronized steps 3–8 in `smoke/<mode>-42/smoke-speed.json`. An
+AdamW median above 1,713 ms or a Muon median above 1,794 ms ends the run and
+triggers Pod cleanup. Each limit is 1.5 times its reference median. On the
+reference host the medians were 1,142 and 1,196 ms. On the host that timed out
+they were 7,104 and 7,809 ms. A previous successful host in the same US region
+measured 1,002 and 1,008 ms.
+[Reference run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962)
+· [Timed-out run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46727166297)
+· [Earlier US run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/45293779666)
+
+After both checkpoint checks pass, `smoke/work-window.json` records whether
+the estimated remaining work fits before the cleanup reserve begins. At
+reference speed the estimate is 390 seconds per AdamW arm and 410 per Muon
+arm, including model loading, 200 steps and evaluation. Each term scales with
+its optimizer's measured smoke median. Five minutes cover suite and process
+startup. Four pairs therefore need about 58 minutes after smoke at reference
+speed. The controller also checks the confirmed Pod rate if it shortens the
+work window. Later load or evaluation delays can still exhaust the allocation.
+A rejected host ends that dispatch and its evidence remains available in the
+Actions artifact.

@@ -17,6 +17,52 @@ with patch.object(sys, "path", [str(ROOT / "runpod/qwen"), *sys.path]):
 
 
 class QwenProgressTests(unittest.TestCase):
+    def test_matched_smoke_probe_uses_steps_three_to_eight_and_saves_rejections(self):
+        from runpod.qwen.host_speed import REFERENCE_MS
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            for mode, reference in REFERENCE_MS.items():
+                limit = reference * 1.5
+                rows = [{"step": i, "ms": 9_000 if i in (1, 2, 6) else limit} for i in range(1, 9)]
+                validate.check_smoke_speed(output, mode, rows)
+                self.assertEqual(json.loads((output / "smoke-speed.json").read_text())["median_ms"], limit)
+                for row in rows[2:]:
+                    row["ms"] = limit + 1
+                with self.assertRaisesRegex(RuntimeError, "Slow .* smoke steps"):
+                    validate.check_smoke_speed(output, mode, rows)
+                self.assertFalse(json.loads((output / "smoke-speed.json").read_text())["passed"])
+                for bad in (rows[:-1], rows[::-1], rows[:-1] + [{"step": 8, "ms": float("nan")}]):
+                    with self.assertRaises(ValueError):
+                        validate.check_smoke_speed(output, mode, bad)
+
+    def test_matched_work_estimate_includes_evaluation_and_remaining_lease(self):
+        from runpod.qwen.host_speed import REFERENCE_MS, work_window
+        # At reference speed the eight arms need 3200 s plus 300 s setup margin.
+        fits = work_window(REFERENCE_MS, 4, 100, 3600)
+        self.assertEqual(fits["estimated_work_seconds"], 3500)
+        self.assertTrue(fits["passed"])
+        self.assertFalse(work_window(REFERENCE_MS, 4, 101, 3600)["passed"])
+        slower = dict(REFERENCE_MS, muon=REFERENCE_MS["muon"] * 1.4)
+        self.assertFalse(work_window(slower, 4, 100, 3600)["passed"])
+        for bad in ({}, dict(REFERENCE_MS, adamw=-1), dict(REFERENCE_MS, muon=float("nan"))):
+            with self.assertRaises(ValueError):
+                work_window(bad, 4, 100, 3600)
+
+    def test_controller_uses_confirmed_rate_deadline_and_propagates_slow_smoke(self):
+        observed = {"status": "running", "files": {}}
+        controller.check_matched_capacity(observed, 5000)
+        observed["files"]["smoke/work-window.json"] = {"text": json.dumps(
+            {"checked_at": 1000, "estimated_work_seconds": 3500, "work_deadline": 5000, "passed": True})}
+        controller.check_matched_capacity(observed, 4500)
+        with self.assertRaisesRegex(RuntimeError, "confirmed allocation window"):
+            controller.check_matched_capacity(observed, 4499)
+        observed["status"] = "passed"
+        controller.check_matched_capacity(observed, 4499)
+        observed["files"]["smoke/adamw-42/smoke-speed.json"] = {"text": json.dumps(
+            {"passed": False, "median_ms": 7104, "limit_ms": 1713})}
+        with self.assertRaisesRegex(RuntimeError, "Slow adamw.*7104"):
+            controller.check_matched_capacity(observed, 5000)
+
     def test_running_snapshot_survives_partial_utf8_and_captures_completed_arm(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(worker, "root", Path(temp)), patch.dict(
                 os.environ, MUON_SOURCE_COMMIT="commit", RUNPOD_POD_ID="pod"):
