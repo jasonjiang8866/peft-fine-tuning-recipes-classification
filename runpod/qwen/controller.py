@@ -82,6 +82,22 @@ def allocation_minutes(remaining, rate, scope=None):
     return minutes
 
 
+def check_matched_capacity(result, deadline):
+    files = result["files"]
+    for mode in ("adamw", "muon"):
+        probe = files.get(f"smoke/{mode}-42/smoke-speed.json")
+        if probe:
+            speed = json.loads(probe["text"])
+            if not speed["passed"]:
+                raise RuntimeError(f"Slow {mode} smoke steps: {speed['median_ms']:.0f} ms "
+                                   f"exceeds {speed['limit_ms']:.0f} ms")
+    if "smoke/work-window.json" in files and result["status"] == "running":
+        window = json.loads(files["smoke/work-window.json"]["text"])
+        # The confirmed hourly rate can shorten the window used by the worker.
+        if window["checked_at"] + window["estimated_work_seconds"] > deadline:
+            raise RuntimeError("Eight matched arms exceed the confirmed allocation window")
+
+
 def verify_predictions(examples, predictions, metrics, count):
     # Source row IDs refer to the pinned AG News train or test split.
     if len(examples) != count or len(predictions) != count or len({x[0] for x in examples}) != count:
@@ -179,6 +195,9 @@ def run(api):
     save("budget.json", budget(api, reserve=remaining))
     state = dict(started=time.time(), gpu=gpu, rate=rate, regions=regions, image=IMAGE, sha=sha,
                  scope=scope, remaining_usd=remaining, allocation_minutes=minutes)
+    # Match the reference region when currently available. The speed probe applies in every region.
+    requested_regions = ["EUR-IS-2"] if scope == MATCHED_FIXED and "EUR-IS-2" in regions else regions
+    state["requested_regions"] = requested_regions
     save("allocation.json", state)
     token = secrets.token_urlsafe(32)
     command = (f"git init -q /tmp/qwen && cd /tmp/qwen && git fetch -q --depth 1 "
@@ -186,9 +205,11 @@ def run(api):
                f"test \"$(git rev-parse HEAD)\" = {sha} && exec /opt/venv/bin/python runpod/qwen/worker.py")
     body = dict(name=OWNER, image=IMAGE, cloud="SECURE", disk=45, startSsh=False,
                 ports=["8888/http"], gpu=dict(id=gpu,count=1,minCudaVersion="12.8"),
-                dataCenterIds=regions, entrypoint=["/bin/bash","-lc"], cmd=[command],
+                dataCenterIds=requested_regions, entrypoint=["/bin/bash","-lc"], cmd=[command],
                 env=dict(BENCH_OWNER=REPOSITORY, BENCH_RUN=OWNER, RESULT_TOKEN=token,
                          RUNPOD_PYTHON="/opt/venv/bin/python", MUON_SOURCE_COMMIT=sha, QWEN_SCOPE=scope))
+    if scope == MATCHED_FIXED:
+        body["env"]["QWEN_WORK_DEADLINE"] = str(state["started"] + minutes * 60)
     pod = api.call("/pods", "POST", body)["id"]
     if not re.fullmatch("[A-Za-z0-9_-]+", pod):
         raise ValueError("Invalid Pod identity")
@@ -201,8 +222,9 @@ def run(api):
     save("allocation.json", state)
     state["allocation_minutes"] = allocation_minutes(remaining, state["rate"], scope)
     save("allocation.json", state)
+    deadline = state["started"] + state["allocation_minutes"] * 60
     last_progress = None
-    while time.time() < state["started"] + state["allocation_minutes"] * 60:
+    while time.time() < deadline:
         try:
             result = request(f"https://{pod}-8888.proxy.runpod.net/result", token=token, limit=20_000_000)
         except RuntimeError:
@@ -210,6 +232,8 @@ def run(api):
             continue
         if "files" in result:
             save("worker.json", result)
+            if scope == MATCHED_FIXED:
+                check_matched_capacity(result, deadline)
             progress = [result["stage"]]
             for path, record in sorted(result["files"].items()):
                 if re.fullmatch(r"(performance|screen-[0-9]+|confirmation)/(adamw|muon)-[0-9]+/progress.json", path):
