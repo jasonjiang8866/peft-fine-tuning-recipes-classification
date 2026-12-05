@@ -65,14 +65,11 @@ Muon led by 0.59 percentage points in mean accuracy on the previously used 1,024
 
 ### Prerequisites
 
-- Python 3.9 or higher
+- Python 3.12 or higher
 - NVIDIA GPU with CUDA support (recommended)
 - [UV package manager](https://github.com/astral-sh/uv) for dependency management
 
-Use Python 3.10 or newer for Jupyter to receive the newer Jupyter Server,
-Bleach, and setuptools security fixes. Python 3.9 remains supported for
-exporting trusted notebooks. This command exports the recipe using only its
-locked notebook dependencies.
+To export the recipe using only its locked notebook dependencies, run the following command.
 
 ```bash
 uv run --locked --only-group dev jupyter nbconvert --to html finetuning.ipynb
@@ -232,19 +229,17 @@ through test evaluation. Step timing excludes data preparation, initial model
 loading, validation and test evaluation. A short `--max-steps` run checks the
 code path but its final accuracy is not a convergence result.
 
-The project-wide minimum is Python >=3.9 and torch >=2.0. Environments differ:
+The project requires Python 3.12 or newer and torch 2.0 or newer.
 
 | Environment | What runs | Upgrade for the Muon arm |
 | --- | --- | --- |
 | Checked-in `uv.lock`: torch 2.8.0 | AdamW; Muon recorded as skipped | Install PyTorch >=2.9 with matching CUDA wheel/driver in an isolated environment |
-| Python 3.9 | Existing recipe (if its dependencies resolve) | Also move to Python >=3.10 for PyTorch >=2.9 |
 | PyTorch build exposing `torch.optim.Muon` | Both benchmark arms | None; the runner detects the feature directly |
 | `tonyf/muonium` experiment | Outside this benchmark | Python >=3.12 and PyTorch >=2.12.1 |
 
 PyTorch 2.9 introduced the [built-in optimizer](https://docs.pytorch.org/docs/stable/generated/torch.optim.Muon.html).
-[`tonyf/muonium`](https://github.com/tonyf/muonium) is a separate DTensor-based
-implementation and is not installed by this patch. The project's minimum
-dependency and lockfile are unchanged.
+[`tonyf/muonium`](https://github.com/tonyf/muonium) provides a separate
+DTensor-based implementation.
 
 ### Regression tests and CI
 
@@ -264,7 +259,8 @@ to check that an unset/empty benchmark switch imports no benchmark code,
 passes no optimizer/callback overrides, and preserves the default arguments.
 This verifies entry-point wiring, not a real Trainer training run.
 
-CI runs that suite on Python 3.9–3.14 without installing project dependencies.
+CI runs that suite on Python 3.12–3.14. It also exports `finetuning.ipynb`
+to HTML with the locked notebook dependencies on Python 3.12 and 3.13.
 A separate Python 3.12 job installs only `torch==2.9.0` from the CPU wheel index
 and runs `tests/test_optimizer_pair_cpu.py`. Locally, in an environment with
 native Muon, run it with:

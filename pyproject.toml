@@ -3,7 +3,7 @@ name = "peft-fine-tuning-recipes-classification"
 version = "0.1.0"
 description = "PEFT (Parameter Efficient Fine-Tuning) fine-tuning recipes for text classification using LoRA and Llama models"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.12"
 dependencies = [
     "torch>=2.0.0",
     "transformers>=4.30.0",
@@ -25,7 +25,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "jupyter>=1.0.0",
-    "notebook>=7.5.8",
+    "notebook>=7.6.6",
     "ipywidgets>=8.0.0",
 ]
 
@@ -36,18 +36,14 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     "jupyter>=1.0.0",
-    "notebook>=7.5.8",
+    "notebook>=7.6.6",
     "ipywidgets>=8.0.0",
 ]
 
 [tool.uv]
-# Keep notebook export on the maintained API and use the newer security fixes
-# on interpreters supported by the current Jupyter releases.
 constraint-dependencies = [
     "nbconvert>=7.17.2",
-    "jupyter-server>=2.18.2",
-    "jupyter-server>=2.21.0 ; python_version >= '3.10'",
-    "notebook>=7.6.6 ; python_version >= '3.10'",
+    "jupyter-server>=2.21.0",
 ]
 
 # Entry points for direct script execution
