@@ -69,6 +69,15 @@ Muon led by 0.59 percentage points in mean accuracy on the previously used 1,024
 - NVIDIA GPU with CUDA support (recommended)
 - [UV package manager](https://github.com/astral-sh/uv) for dependency management
 
+Use Python 3.10 or newer for Jupyter to receive the newer Jupyter Server,
+Bleach, and setuptools security fixes. Python 3.9 remains supported for
+exporting trusted notebooks. This command exports the recipe using only its
+locked notebook dependencies.
+
+```bash
+uv run --locked --only-group dev jupyter nbconvert --to html finetuning.ipynb
+```
+
 ### Installation
 
 1. **Clone the repository:**
