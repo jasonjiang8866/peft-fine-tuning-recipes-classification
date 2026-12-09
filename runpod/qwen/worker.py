@@ -5,16 +5,16 @@ import hmac
 import json
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import sys
 import threading
 
-from profiles import SCREEN_RATES, SWEEP, profile, select_rate, stages_for, sweep_profile
+from weight_archive import SnapshotFrames, declared_weights
+from profiles import DUAL, SCREEN_RATES, SWEEP, profile, select_rate, stages_for, sweep_profile
 
 root = Path("/workspace/qwen-results")
 state = ("dependencies", "running")
+weight_frames = SnapshotFrames()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -24,20 +24,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         if self.path != "/result":
-            match = re.fullmatch(r"/weights/((?:adamw|muon)-(?:55|56|57|58)/step-[1-9][0-9]{0,2}\.safetensors)", self.path)
-            if not match or state != ("performance", "passed"):
-                self.send_error(404)
-                return
-            path = root / "performance" / match[1]
-            if not path.is_file():
-                self.send_error(404)
-                return
-            with path.open("rb") as source:
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(path.stat().st_size))
-                self.end_headers()
-                shutil.copyfileobj(source, self.wfile)
+            self.send_error(404)
             return
         body = collect(*state)
         self.send_response(200)
@@ -70,8 +57,13 @@ def collect(stage, status):
             content = raw.decode(errors="replace")
             files[str(name)] = {"text": content,
                                 "sha256": hashlib.sha256(content.encode()).hexdigest()}
-    return json.dumps(dict(status=status, stage=stage, commit=os.environ["MUON_SOURCE_COMMIT"],
-                           pod=os.environ["RUNPOD_POD_ID"], files=files)).encode()
+    result = dict(status=status, stage=stage, commit=os.environ["MUON_SOURCE_COMMIT"],
+                  pod=os.environ["RUNPOD_POD_ID"], files=files)
+    if os.environ.get("QWEN_SCOPE") == DUAL:
+        frame = weight_frames.next_frame(root / "performance", declared_weights(files), status == "passed")
+        if frame is not None:
+            result["weight_frame"] = frame
+    return json.dumps(result).encode()
 
 
 def train():

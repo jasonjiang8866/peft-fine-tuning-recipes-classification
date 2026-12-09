@@ -55,9 +55,9 @@ jobs:
           path: qwen-evidence/
           retention-days: 30
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: success() && inputs.scope == '2b-dual-180s-200-steps'
+        if: always() && inputs.scope == '2b-dual-180s-200-steps' && hashFiles('qwen-weights/**/*.safetensors') != ''
         with:
           name: qwen-endpoint-weights
-          path: qwen-weights/
+          path: qwen-weights/**/*.safetensors
           if-no-files-found: error
           retention-days: 30
