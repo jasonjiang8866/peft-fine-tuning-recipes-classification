@@ -74,3 +74,13 @@ def verify_fixed_arm(row, config):
             or not math.isclose(row["timing"]["mean_ms"], elapsed_ms / steps)):
         raise ValueError("Fixed-step summary disagrees with measured times")
     verify_lr_schedule(row, config)
+
+
+def first_crossing(rows, seconds):
+    """Locate the first completed step reaching the target in a full fixed-step trace."""
+    elapsed = 0.0
+    for sample in rows:
+        elapsed += sample["ms"]
+        if elapsed >= seconds * 1000:
+            return sample["step"], elapsed / 1000
+    return None, elapsed / 1000

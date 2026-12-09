@@ -243,6 +243,17 @@ Test weighted F1 and accuracy are secondary.
 
 ## Compare both training budgets on seeds 51–54
 
+The [matched 200-step run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/47671679153) completed all eight arms on one RTX 4090. Validation weighted F1 differences are percentage points, Muon minus AdamW.
+
+| Seed | AdamW at 200 steps (%) | Muon at 200 steps (%) | Gap at 200 steps | Gap at 180 seconds |
+| --- | ---: | ---: | ---: | ---: |
+| 51 | 91.405 | 92.582 | +1.177 | −0.363 |
+| 52 | 91.275 | 91.552 | +0.278 | +0.273 |
+| 53 | 90.415 | 91.688 | +1.273 | +1.602 |
+| 54 | 91.766 | 91.285 | −0.482 | −0.947 |
+
+The mean gap grew by 0.420 points at 200 steps. Dropping each seed in turn gave changes of +0.047 to +0.670 points. The 200-step run used US-IL-1, the 180-second run EUR-IS-2. The new Pod was confirmed deleted after 50.70 minutes at an estimated GPU cost of USD 0.75. The fixed-step artifact SHA-256 is `d3f3e98a9478285357074d2a06187bee460b5d1bc514977f12b0b362de54206d`.
+
 The previous 200-step confirmation used seeds 45–50. To compare how the
 stopping rule affects the observed optimizer gap on the same seeds, use the
 manual scope `2b-matched-200-steps`. It runs AdamW and Muon for 200 steps each
@@ -296,3 +307,17 @@ speed. The controller also checks the confirmed Pod rate if it shortens the
 work window. Later load or evaluation delays can still exhaust the allocation.
 A rejected host ends that dispatch and its evidence remains available in the
 Actions artifact.
+
+### Single-trajectory budget comparison on seeds 55–58
+
+Select `2b-dual-180s-200-steps` to train both optimizers for 200 steps on each of four new seeds on one RTX 4090. Odd seeds run Muon first. Every arm uses the pinned AG News examples and 200-step learning-rate schedule. The timer includes each entire synchronized training step from step 1. Snapshots, logging between steps and evaluation are outside the timer.
+
+Save the LoRA matrices and classifier at the first completed step reaching 180 seconds and at step 200. Score the final weights on validation and test. Reload the timed weights on the same frozen backbone and score the same validation rows. A first crossing at step 200 shares the final weights and predictions. An arm below 180 seconds at step 200 has only a fixed-step result.
+
+The primary endpoint is the mean of the four paired validation weighted F1 differences at 180 seconds (Muon minus AdamW). Report the four-seed mean and leave-one-seed-out range only when all four pairs reach the target. A positive mean and four positive leave-one-out means favor Muon under the existing quality criterion. Report the fixed-step comparison for all four seeds regardless of time-target coverage.
+
+The evidence ZIP contains the step traces, snapshot digests and per-example predictions. The separate **qwen-endpoint-weights** artifact contains the trainable tensors keyed by arm and step. After downloading **qwen-optimizer-evidence** as `dual.zip`, replay on CPU:
+
+```sh
+python -S runpod/qwen/paired_report.py dual-endpoints dual.zip
+```

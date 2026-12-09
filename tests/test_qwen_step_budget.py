@@ -1,5 +1,8 @@
 """CPU regressions for the equal-time endpoint and its evidence replay."""
 import copy
+import sys
+from pathlib import Path
+from unittest.mock import patch
 import unittest
 from runpod.qwen.profiles import EQUAL_TIME, profile
 from runpod.qwen.step_budget import step_budget_result, verify_fixed_arm, verify_timed_arm
@@ -7,6 +10,31 @@ from runpod.qwen.step_budget import step_budget_result, verify_fixed_arm, verify
 
 def trace(durations):
     return [{"step": step, "ms": ms} for step, ms in enumerate(durations, 1)]
+
+
+with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "runpod/qwen"), *sys.path]):
+    from controller import verify_snapshot
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_crossing_before_at_or_after_step_cap(self):
+        digest = "a"*64
+        metrics = {"eval_f1": 1, "eval_accuracy": 1, "eval_loss": .1}
+        for durations, step in (([1000, 250], 1), ([500, 500], 2), ([400, 450], None)):
+            timed = {"step": step, "elapsed_seconds": sum(durations[:step])/1000}
+            files = {"performance/validation-examples.json": [[7, 1]]}
+            row = dict(global_steps=2, step_time_ms=trace(durations), validation=metrics,
+                       timed_snapshot=timed, snapshot_sha256={"2": digest})
+            if step is not None:
+                timed["validation"] = metrics
+                files["arm/timed-predictions.json"] = [[7, 1, 1]]
+                files["arm/predictions.json"] = {"validation": [[7, 1, 1]]}
+                row["snapshot_sha256"][str(step)] = digest
+            cfg = {"snapshot_seconds": 1, "eval_samples": 1}
+            verify_snapshot(row, cfg, "arm", files, files.__getitem__)
+            timed["step"] = 1 if step is None else None
+            with self.assertRaisesRegex(ValueError, "crossing"):
+                verify_snapshot(row, cfg, "arm", files, files.__getitem__)
 
 
 class EqualTimeTests(unittest.TestCase):

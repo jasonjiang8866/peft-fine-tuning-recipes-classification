@@ -22,12 +22,14 @@ def smoke_speed(mode, rows):
     return {"mode": mode, "median_ms": observed, "limit_ms": limit, "passed": observed <= limit}
 
 
-def work_window(medians, pairs, now, deadline):
+def work_window(medians, pairs, now, deadline, *, second_evaluation=False):
     if not math.isfinite(deadline) or not math.isfinite(now):
         raise ValueError("Invalid matched-batch deadline")
     if (type(pairs) is not int or pairs < 1 or set(medians) != set(REFERENCE_MS)
             or any(type(ms) not in (int, float) or not math.isfinite(ms) or ms <= 0 for ms in medians.values())):
         raise ValueError("Expected a positive step time for both optimizers and at least one pair")
-    required = 300 + pairs * sum(ARM_SECONDS[m] * medians[m] / REFERENCE_MS[m] for m in ARM_SECONDS)
+    # An additional 1,024-row validation pass took ~83 s on the reference host.
+    extra = 90 if second_evaluation else 0
+    required = 300 + pairs * sum((ARM_SECONDS[m] + extra) * medians[m] / REFERENCE_MS[m] for m in ARM_SECONDS)
     return {"checked_at": now, "estimated_work_seconds": required, "work_deadline": deadline,
             "passed": now + required <= deadline}

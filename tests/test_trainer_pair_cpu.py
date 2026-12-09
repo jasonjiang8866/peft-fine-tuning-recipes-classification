@@ -9,6 +9,24 @@ AVAILABLE = all(importlib.util.find_spec(m) for m in ("torch", "transformers", "
 
 @unittest.skipUnless(AVAILABLE, "optional Trainer integration dependencies not installed")
 class TrainerPairCPUTests(unittest.TestCase):
+    def test_endpoint_weights_survive_later_updates(self):
+        import torch
+        from runpod.qwen.snapshots import restore_trainables, save_trainables
+
+        model = torch.nn.Sequential(torch.nn.Linear(2, 2), torch.nn.Linear(2, 2))
+        model[0].requires_grad_(False)
+        inputs = torch.ones(1, 2)
+        with tempfile.TemporaryDirectory() as tmp, torch.no_grad():
+            path = Path(tmp) / "step-2.safetensors"
+            before = model(inputs).clone()
+            digest = save_trainables(model, path)
+            model[1].bias.add_(1)
+            self.assertFalse(torch.equal(model(inputs), before))
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                restore_trainables(model, path, "bad")
+            restore_trainables(model, path, digest)
+            self.assertTrue(torch.equal(model(inputs), before))
+
     def test_time_budget_stops_trainer_with_original_scheduler_horizon(self):
         from types import SimpleNamespace
         from unittest.mock import patch
