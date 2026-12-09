@@ -161,7 +161,7 @@ Memory is peak allocated training memory. Deltas use unrounded validation weight
 Omitting seed 43 gives −0.306 pp. On the previously evaluated test subset,
 mean weighted F1 was 88.615% for AdamW and 89.320% for Muon.
 
-From the repository root, use Python 3.9+ to check the original Actions artifact
+From the repository root, use Python 3.12+ to check the original Actions artifact
 ZIP and reproduce the table on CPU. The ZIP contains the allocation, worker and
 cleanup records. Its SHA-256 is
 `f4988a52bfcba16ec1fd19244ddf45e04075f70382c15076e37cd8a27d598ee6`.
