@@ -8,7 +8,7 @@ from statistics import mean
 from zipfile import BadZipFile, ZipFile
 
 from controller import IMAGE, verify
-from profiles import BUDGET_SEEDS, CONFIRMATION_SEEDS, EQUAL_TIME, MATCHED_FIXED, TWO_B_SEEDS
+from profiles import BUDGET_SEEDS, CONFIRMATION_SEEDS, DUAL, EQUAL_TIME, MATCHED_FIXED, TWO_B_SEEDS
 
 # Identities from the accepted 2b-all artifact (Actions run 45059026463).
 DATA_SHA256 = {
@@ -82,10 +82,16 @@ def read_batch(path, expected_scopes, *, matched_signatures=None):
                 "step_ms": timing,
                 "train_peak_gib": peak / 1024,
             }
-            if scope == MATCHED_FIXED:
+            if scope in (MATCHED_FIXED, DUAL):
                 pair[mode].update(global_steps=row["global_steps"],
                                   step_seconds=math.fsum(s["ms"] for s in row["step_time_ms"]) / 1000,
                                   train_wall_seconds=row["train_wall_seconds"])
+            if scope == DUAL:
+                timed = row["timed_snapshot"]
+                pair[mode]["timed_step"] = timed["step"]
+                pair[mode]["timed_seconds"] = timed["elapsed_seconds"]
+                if timed["step"] is not None:
+                    pair[mode]["timed_validation_f1"] = timed["validation"]["eval_f1"]
             if scope == EQUAL_TIME:
                 budget = row["step_budget"]
                 pair[mode].update(global_steps=row["global_steps"], step_seconds=budget["elapsed_seconds"],
@@ -132,6 +138,29 @@ def matched_budgets(paths):
 
 
 def report(cohort, paths):
+    if cohort == "dual-endpoints":
+        if len(paths) != 1:
+            raise ValueError("Expected one dual-endpoint evidence archive")
+        signatures = set()
+        _, commit, pairs = read_batch(paths[0], {DUAL}, matched_signatures=signatures)
+        if len(signatures) != 1:
+            raise ValueError("Dual-endpoint training recipes or runtimes differ")
+        gaps = []
+        for pair in pairs:
+            if all("timed_validation_f1" in pair[m] for m in MODES):
+                gap = 100 * (pair["muon"]["timed_validation_f1"] - pair["adamw"]["timed_validation_f1"])
+                pair["timed_gap_pp"] = gap
+                gaps.append(gap)
+        fixed = [p["validation_delta_pp"] for p in pairs]
+        result = {"cohort": cohort, "commit": commit, "pairs": pairs, "fixed_mean_gap_pp": mean(fixed),
+                  "timed_complete_pairs": len(gaps), "timed_status": "incomplete"}
+        if len(gaps) == len(pairs):
+            loo = [mean(gaps[:i] + gaps[i+1:]) for i in range(len(gaps))]
+            result.update(timed_status="complete", timed_mean_gap_pp=mean(gaps),
+                          timed_muon_wins=sum(g > 0 for g in gaps),
+                          timed_leave_one_out_range_pp=[min(loo), max(loo)],
+                          timed_quality_first_muon=mean(gaps) > 0 and min(loo) > 0)
+        return result
     if cohort == "matched-budgets":
         return matched_budgets(paths)
     scopes = {"baseline": {"2b-all"}, "confirmation": set(CONFIRMATION_SEEDS), "equal-time": {EQUAL_TIME}}
@@ -171,7 +200,7 @@ def report(cohort, paths):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cohort", choices=["baseline", "confirmation", "equal-time", "matched-budgets"])
+    parser.add_argument("cohort", choices=["baseline", "confirmation", "equal-time", "matched-budgets", "dual-endpoints"])
     parser.add_argument("archives", type=Path, nargs="+")
     args = parser.parse_args()
     try:

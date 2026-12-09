@@ -162,10 +162,9 @@ class BenchmarkRun:
                 self.synchronize()
                 ms = (time.perf_counter() - self.started) * 1000
                 self.times.append({"step": state.global_step, "ms": ms})
-                if step_budget_seconds is not None:
-                    self.elapsed_ms += ms
-                    if self.elapsed_ms >= step_budget_seconds * 1000:
-                        control.should_training_stop = True
+                self.elapsed_ms += ms
+                if step_budget_seconds is not None and self.elapsed_ms >= step_budget_seconds * 1000:
+                    control.should_training_stop = True
 
         self.callback = StepTimer()
         result = {"callbacks": [self.callback]}

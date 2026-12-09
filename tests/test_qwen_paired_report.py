@@ -58,6 +58,11 @@ class PairedReportTests(unittest.TestCase):
                                train_wall_seconds=201)
                     if mode == "muon":
                         scores["eval_f1"] += {51: .02, 52: 0, 53: -.01, 54: .03}[seed]
+                if scope == paired.DUAL:
+                    missed = (seed, mode) == below_target
+                    row.update(global_steps=200, step_time_ms=[{"ms": 1000}] * 200, train_wall_seconds=201,
+                               timed_snapshot={"step": None, "elapsed_seconds": 179} if missed else
+                               {"step": 180, "elapsed_seconds": 180, "validation": scores})
                 add(f"{mode}-{seed}/result.json", row)
                 runs.append({"seed": seed, "mode": mode})
         add("summary.json", {"runs": runs})
@@ -81,6 +86,17 @@ class PairedReportTests(unittest.TestCase):
         self.assertEqual(missed["pairs"][1]["below_target"], ["adamw"])
         for k in ("means", "muon_wins", "validation_delta_pp", "quality_first_muon"):
             self.assertNotIn(k, missed)
+
+    def test_dual_endpoints_requires_every_pair_for_the_primary_mean(self):
+        for missed in (None, (58, "adamw")):
+            result = paired.report("dual-endpoints", [self.batch(paired.DUAL, below_target=missed)])
+            self.assertAlmostEqual(result["fixed_mean_gap_pp"], 1.)
+            self.assertEqual(result["timed_complete_pairs"], 3 if missed else 4)
+            self.assertEqual("timed_mean_gap_pp" in result, missed is None)
+            if missed is None:
+                self.assertTrue(result["timed_quality_first_muon"])
+                for endpoint in result["timed_leave_one_out_range_pp"]:
+                    self.assertAlmostEqual(endpoint, 1.)
 
     def test_confirmation_in_reverse_upload_order(self):
         a, b = [self.batch(scope) for scope in paired.CONFIRMATION_SEEDS]

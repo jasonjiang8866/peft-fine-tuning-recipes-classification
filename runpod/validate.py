@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from runpod.qwen.host_speed import PROBE_STEP, smoke_speed, work_window
-from runpod.qwen.profiles import BUDGET_SEEDS, MATCHED_FIXED, QWEN_TEXT_MODELS
-from runpod.qwen.step_budget import step_budget_result
+from runpod.qwen.profiles import DUAL, PROBED_SCOPES, QWEN_TEXT_MODELS, TWO_B_SEEDS
+from runpod.qwen.step_budget import first_crossing, step_budget_result
 
 
 def write_json(path, value):
@@ -63,6 +63,11 @@ def read_config(path):
         seconds = c["step_budget_seconds"]
         if type(seconds) is not int or seconds < 1 or c["checkpoint_step"] or c["skip_steps"]:
             raise ValueError("Timed runs require positive whole seconds, no checkpoint and skip_steps=0")
+    if "snapshot_seconds" in c:
+        target = c["snapshot_seconds"]
+        if (type(target) is not int or target < 1 or c["checkpoint_step"] or c["skip_steps"]
+                or "step_budget_seconds" in c or not c.get("save_predictions")):
+            raise ValueError("Snapshot timing requires an uninterrupted run with prediction evidence")
     effective = c["batch_size"] * c["gradient_accumulation_steps"]
     if c["train_samples"] < effective or c["train_samples"] % effective:
         raise ValueError("train_samples must be a multiple of effective batch size")
@@ -249,7 +254,7 @@ def worker(c, output, mode, seed, resume=None):
     if any(p.device.type != "cuda" for p in model.parameters()):
         raise RuntimeError("CPU/disk offload is not allowed for this comparison")
     smoke = c["checkpoint_step"] > 0
-    probe_host = smoke and not resume and os.environ.get("QWEN_SCOPE") == MATCHED_FIXED
+    probe_host = smoke and not resume and os.environ.get("QWEN_SCOPE") in PROBED_SCOPES
     before = {n: p.detach().cpu().clone() for n, p in model.named_parameters()
               if p.requires_grad} if smoke else {}
     load_peak = torch.cuda.max_memory_allocated() / 2**20
@@ -278,6 +283,12 @@ def worker(c, output, mode, seed, resume=None):
     run = BenchmarkRun(mode, output, c["max_steps"], c["batch_size"], c["muon_lr"], c["skip_steps"])
     seconds = c.get("step_budget_seconds")
     kwargs = run.trainer_kwargs(model, args, step_budget_seconds=seconds)
+
+    snapshot_seconds = c.get("snapshot_seconds")
+    snapshots = {}
+    def capture(step):
+        from runpod.qwen.snapshots import save_trainables
+        snapshots[step] = save_trainables(model, output / f"step-{step}.safetensors")
 
     class Audit(TrainerCallback):
         def __init__(self):
@@ -320,6 +331,8 @@ def worker(c, output, mode, seed, resume=None):
                     lrs[0] * c["learning_rate"], lrs[1] * c["muon_lr"], abs_tol=1e-12):
                 raise RuntimeError("Muon/head LR ratio changed")
             self.lrs.append({"step": state.global_step, "lr": lrs})
+            if snapshot_seconds and not snapshots and run.callback.elapsed_ms >= snapshot_seconds * 1000:
+                capture(state.global_step)
             if probe_host and state.global_step == PROBE_STEP:
                 check_smoke_speed(output, mode, run.callback.times)
             if progress_enabled and state.global_step % 20 == 0:
@@ -382,25 +395,44 @@ def worker(c, output, mode, seed, resume=None):
                     "scheduler": trainer.lr_scheduler.state_dict()}, output / "final-state.pt")
     torch.cuda.reset_peak_memory_stats()
     progress("evaluating", trainer.state.global_step)
-    evaluations = {}
-    predictions = {}
-    for split in c.get("eval_splits", ["test"]):
-        if c.get("save_predictions"):
-            output_batch = trainer.predict(ds[split], metric_key_prefix="eval")
-            metrics = output_batch.metrics
-            examples = json.loads((data_root / f"{split}-examples.json").read_text())
-            labels = output_batch.label_ids.tolist()
-            if labels != [label for _, label in examples]:
-                raise ValueError("Prediction order does not match the evaluation examples")
-            classes = np.argmax(output_batch.predictions, axis=1).tolist()
-            predictions[split] = [[idx, label, pred] for (idx, label), pred in zip(examples, classes)]
-        else:
-            metrics = trainer.evaluate(ds[split])
-        if any(not math.isfinite(metrics[k]) for k in ("eval_loss", "eval_accuracy", "eval_f1")):
-            raise RuntimeError("Nonfinite evaluation metrics")
-        evaluations[split] = metrics
+    def evaluate(splits):
+        evaluations = {}
+        predictions = {}
+        for split in splits:
+            if c.get("save_predictions"):
+                output_batch = trainer.predict(ds[split], metric_key_prefix="eval")
+                metrics = output_batch.metrics
+                examples = json.loads((data_root / f"{split}-examples.json").read_text())
+                labels = output_batch.label_ids.tolist()
+                if labels != [label for _, label in examples]:
+                    raise ValueError("Prediction order does not match the evaluation examples")
+                classes = np.argmax(output_batch.predictions, axis=1).tolist()
+                predictions[split] = [[idx, label, pred] for (idx, label), pred in zip(examples, classes)]
+            else:
+                metrics = trainer.evaluate(ds[split])
+            if any(not math.isfinite(metrics[k]) for k in ("eval_loss", "eval_accuracy", "eval_f1")):
+                raise RuntimeError("Nonfinite evaluation metrics")
+            evaluations[split] = metrics
+        return evaluations, predictions
+
+    final = trainer.state.global_step
+    if snapshot_seconds and final not in snapshots:
+        capture(final)
+    evaluations, predictions = evaluate(c.get("eval_splits", ["test"]))
     if predictions:
         write_json(output / "predictions.json", predictions)
+    if snapshot_seconds:
+        from runpod.qwen.snapshots import restore_trainables
+        crossing, elapsed = first_crossing(run.callback.times, snapshot_seconds)
+        timed = {"step": crossing, "elapsed_seconds": elapsed}
+        if crossing is not None:
+            if crossing == final:
+                scores, rows_at_time = evaluations, predictions
+            else:
+                restore_trainables(model, output / f"step-{crossing}.safetensors", snapshots[crossing])
+                scores, rows_at_time = evaluate(["validation"])
+            timed["validation"] = scores["validation"]
+            write_json(output / "timed-predictions.json", rows_at_time["validation"])
     report = {
         "status": "passed", "mode": mode, "seed": seed, "config": c,
         "environment": environment, "global_steps": trainer.state.global_step,
@@ -421,6 +453,9 @@ def worker(c, output, mode, seed, resume=None):
         "peak_cuda": {"load_allocated_mib": load_peak, "train": train_peak,
                       "eval_allocated_mib": torch.cuda.max_memory_allocated() / 2**20},
         "performance_eligible": not smoke and not resume}
+    if snapshot_seconds:
+        report["timed_snapshot"] = timed
+        report["snapshot_sha256"] = snapshots
     if budget is not None:
         report["step_budget"] = budget
         report["performance_eligible"] = budget["outcome"] == "reached"
@@ -555,10 +590,12 @@ def suite(config, output):
                     records[-1]["step_budget"] = report["step_budget"]
                     records[-1]["global_steps"] = report["global_steps"]
                 print(f"PASS {mode} seed={seed}; results: {run_dir}", flush=True)
-        if c["checkpoint_step"] and os.environ.get("QWEN_SCOPE") == MATCHED_FIXED:
+        if c["checkpoint_step"] and os.environ.get("QWEN_SCOPE") in PROBED_SCOPES:
             medians = {r["mode"]: json.loads((Path(r["path"]) / "smoke-speed.json").read_text())["median_ms"]
                        for r in records}
-            window = work_window(medians, len(BUDGET_SEEDS), time.time(), float(os.environ["QWEN_WORK_DEADLINE"]))
+            scope = os.environ["QWEN_SCOPE"]
+            window = work_window(medians, len(TWO_B_SEEDS[scope]), time.time(), float(os.environ["QWEN_WORK_DEADLINE"]),
+                                 second_evaluation=scope == DUAL)
             write_json(output / "work-window.json", window)
             if not window["passed"]:
                 raise RuntimeError("Insufficient work time for eight matched arms after smoke")

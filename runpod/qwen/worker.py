@@ -5,6 +5,8 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,9 +19,25 @@ state = ("dependencies", "running")
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path != "/result" or not hmac.compare_digest(
+        if not hmac.compare_digest(
                 self.headers.get("Authorization", ""), "Bearer " + os.environ["RESULT_TOKEN"]):
             self.send_error(403)
+            return
+        if self.path != "/result":
+            match = re.fullmatch(r"/weights/((?:adamw|muon)-(?:55|56|57|58)/step-[1-9][0-9]{0,2}\.safetensors)", self.path)
+            if not match or state != ("performance", "passed"):
+                self.send_error(404)
+                return
+            path = root / "performance" / match[1]
+            if not path.is_file():
+                self.send_error(404)
+                return
+            with path.open("rb") as source:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(path.stat().st_size))
+                self.end_headers()
+                shutil.copyfileobj(source, self.wfile)
             return
         body = collect(*state)
         self.send_response(200)

@@ -9,10 +9,11 @@ import secrets
 import sys
 import time
 from urllib.parse import quote
+import urllib.request
 
-from step_budget import verify_fixed_arm, verify_timed_arm
-from profiles import EQUAL_TIME, MATCHED_FIXED, TWO_B_SEEDS, SWEEP, profile, select_rate, stages_for, sweep_profile
-from provider import REPOSITORY, Runpod, budget, finite, identity, request
+from step_budget import first_crossing, verify_fixed_arm, verify_timed_arm
+from profiles import DUAL, EQUAL_TIME, MATCHED_FIXED, PROBED_SCOPES, TWO_B_SEEDS, SWEEP, profile, select_rate, stages_for, sweep_profile
+from provider import NoRedirect, REPOSITORY, Runpod, budget, finite, identity, request
 
 OUT = Path("qwen-evidence")
 IMAGE = json.loads(Path("runpod/pod-template.json").read_text())["container_image"]
@@ -72,7 +73,7 @@ def allocation_minutes(remaining, rate, scope=None):
     if not finite(remaining, .01) or remaining > 5 or not finite(rate, .001) or rate > RATE_CAP:
         raise ValueError("Invalid experiment allowance or hourly rate")
     limit = 105
-    if scope in (EQUAL_TIME, MATCHED_FIXED):
+    if scope in (EQUAL_TIME, *PROBED_SCOPES):
         if remaining > 3:
             raise ValueError("Experiment allowance exceeds USD 3")
         limit = 90 - CLEANUP_MINUTES
@@ -120,6 +121,60 @@ def verify_predictions(examples, predictions, metrics, count):
         raise ValueError("Prediction metrics disagree with Trainer")
 
 
+def verify_snapshot(row, cfg, prefix, files, read):
+    timed = row["timed_snapshot"]
+    step, elapsed = first_crossing(row["step_time_ms"], cfg["snapshot_seconds"])
+    if (timed["step"] != step or type(timed["step"]) is not type(step)
+            or not math.isclose(timed["elapsed_seconds"], elapsed)):
+        raise ValueError("Snapshot disagrees with first time crossing")
+    hashes = row["snapshot_sha256"]
+    expected = {str(row["global_steps"])}
+    if step is not None:
+        expected.add(str(step))
+    if set(hashes) != expected or not all(re.fullmatch("[0-9a-f]{64}", h) for h in hashes.values()):
+        raise ValueError("Missing or unexpected weight snapshots")
+    key = prefix + "/timed-predictions.json"
+    if (key in files) != (step is not None) or ("validation" in timed) != (step is not None):
+        raise ValueError("Timed evidence disagrees with target availability")
+    if step is not None:
+        pred = read(key)
+        if not math.isfinite(timed["validation"]["eval_loss"]):
+            raise ValueError("Nonfinite timed validation loss")
+        verify_predictions(read("performance/validation-examples.json"), pred, timed["validation"], cfg["eval_samples"])
+        if step == row["global_steps"] and (pred != read(prefix + "/predictions.json")["validation"]
+                                            or timed["validation"] != row["validation"]):
+            raise ValueError("Coincident endpoints disagree")
+
+
+def collect_weights(pod, token, files, deadline):
+    """Download only the verified endpoint filenames from this run's worker."""
+    opener = urllib.request.build_opener(NoRedirect)
+    for seed in TWO_B_SEEDS[DUAL]:
+        for mode in ("adamw", "muon"):
+            arm = f"{mode}-{seed}"
+            row = json.loads(files[f"performance/{arm}/result.json"]["text"])
+            for step, digest in row["snapshot_sha256"].items():
+                name = f"{arm}/step-{step}.safetensors"
+                url = f"https://{pod}-8888.proxy.runpod.net/weights/{name}"
+                req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+                for attempt in range(3):
+                    remaining = deadline - time.time()
+                    if remaining < 1:
+                        raise TimeoutError("Weight collection reached work deadline")
+                    try:
+                        with opener.open(req, timeout=min(30, remaining)) as response:
+                            data = response.read(64 * 1024**2 + 1)
+                        if len(data) > 64 * 1024**2 or hashlib.sha256(data).hexdigest() != digest:
+                            raise ValueError("Weight archive checksum mismatch")
+                        break
+                    except (OSError, TimeoutError):
+                        if attempt == 2:
+                            raise RuntimeError("Weight archive download failed") from None
+                path = Path("qwen-weights") / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(data)
+
+
 def verify(result, sha, pod, scope="all"):
     if result["commit"] != sha or result["pod"] != pod:
         raise ValueError("Worker provenance mismatch")
@@ -162,8 +217,10 @@ def verify(result, sha, pod, scope="all"):
                         or row["integration"]["int8_linear_layers"] < 1
                         or row["timing"]["timed_steps"] != row["global_steps"] - cfg["skip_steps"]):
                     raise ValueError("Incomplete training evidence: " + prefix)
-                if scope == MATCHED_FIXED and stage == "performance":
+                if scope in PROBED_SCOPES and stage == "performance":
                     verify_fixed_arm(row, cfg)
+                    if scope == DUAL:
+                        verify_snapshot(row, cfg, prefix, files, read)
                 if scope == SWEEP or scope in TWO_B_SEEDS:
                     if ("test" in row) != ("test" in splits) or any(
                             not math.isfinite(row[split][key]) for split in splits
@@ -208,7 +265,7 @@ def run(api):
                 dataCenterIds=requested_regions, entrypoint=["/bin/bash","-lc"], cmd=[command],
                 env=dict(BENCH_OWNER=REPOSITORY, BENCH_RUN=OWNER, RESULT_TOKEN=token,
                          RUNPOD_PYTHON="/opt/venv/bin/python", MUON_SOURCE_COMMIT=sha, QWEN_SCOPE=scope))
-    if scope == MATCHED_FIXED:
+    if scope in PROBED_SCOPES:
         body["env"]["QWEN_WORK_DEADLINE"] = str(state["started"] + minutes * 60)
     pod = api.call("/pods", "POST", body)["id"]
     if not re.fullmatch("[A-Za-z0-9_-]+", pod):
@@ -232,7 +289,7 @@ def run(api):
             continue
         if "files" in result:
             save("worker.json", result)
-            if scope == MATCHED_FIXED:
+            if scope in PROBED_SCOPES:
                 check_matched_capacity(result, deadline)
             progress = [result["stage"]]
             for path, record in sorted(result["files"].items()):
@@ -244,6 +301,8 @@ def run(api):
                 last_progress = progress
         if result["status"] == "passed":
             verify(result, sha, pod, scope)
+            if scope == DUAL:
+                collect_weights(pod, token, result["files"], deadline)
             return
         if result["status"] == "failed":
             raise RuntimeError("Worker failed; inspect worker.json")
