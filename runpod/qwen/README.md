@@ -316,7 +316,21 @@ Save the LoRA matrices and classifier at the first completed step reaching 180 s
 
 The primary endpoint is the mean of the four paired validation weighted F1 differences at 180 seconds (Muon minus AdamW). Report the four-seed mean and leave-one-seed-out range only when all four pairs reach the target. A positive mean and four positive leave-one-out means favor Muon under the existing quality criterion. Report the fixed-step comparison for all four seeds regardless of time-target coverage.
 
-The evidence ZIP contains the step traces, snapshot digests and per-example predictions. The separate **qwen-endpoint-weights** artifact contains the trainable tensors keyed by arm and step. After downloading **qwen-optimizer-evidence** as `dual.zip`, replay on CPU:
+One RTX 4090 in US-NC-1 completed all eight arms and both evaluations. Each gap below is Muon minus AdamW in validation weighted F1 percentage points.
+
+| Seed | AdamW steps at 180 s | Muon steps at 180 s | Gap at 180 s (pp) | Gap at 200 steps (pp) |
+| ---: | ---: | ---: | ---: | ---: |
+| 55 | 168 | 154 | +1.175 | +1.446 |
+| 56 | 175 | 160 | +0.647 | +2.106 |
+| 57 | 175 | 166 | −1.214 | −0.266 |
+| 58 | 166 | 153 | +2.018 | +2.680 |
+| Mean | 171 | 158.25 | +0.657 | +1.492 |
+
+At 180 seconds, leaving out any one pair gave a mean advantage of +0.203 to +1.280 points, meeting the prespecified criterion for these four seeds. Over 200 steps AdamW averaged 1,056 ms per step and Muon 1,140 ms. Cleanup confirmed Pod deletion after 74.17 minutes at USD 0.89/hour, for an estimated USD 1.10 in GPU charges. [GPU run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/48358510029)
+
+The run archived 24,576 prediction rows, synchronized step timings and 16 snapshot SHA-256 digests. The workflow failed while downloading the weight files. The original weights are unavailable. For future runs the worker includes one weight file per authenticated result poll as arms finish. The controller checks each file against the arm manifest and uploads any verified files as **qwen-endpoint-weights** even if a later arm fails.
+
+Download **qwen-optimizer-evidence** from the GPU run as `dual.zip` to reproduce the scores on CPU.
 
 ```sh
 python -S runpod/qwen/paired_report.py dual-endpoints dual.zip

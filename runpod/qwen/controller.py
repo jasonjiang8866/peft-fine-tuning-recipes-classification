@@ -9,11 +9,11 @@ import secrets
 import sys
 import time
 from urllib.parse import quote
-import urllib.request
 
 from step_budget import first_crossing, verify_fixed_arm, verify_timed_arm
 from profiles import DUAL, EQUAL_TIME, MATCHED_FIXED, PROBED_SCOPES, TWO_B_SEEDS, SWEEP, profile, select_rate, stages_for, sweep_profile
-from provider import NoRedirect, REPOSITORY, Runpod, budget, finite, identity, request
+from weight_archive import accept_frame, declared_weights
+from provider import REPOSITORY, Runpod, budget, finite, identity, request
 
 OUT = Path("qwen-evidence")
 IMAGE = json.loads(Path("runpod/pod-template.json").read_text())["container_image"]
@@ -146,35 +146,6 @@ def verify_snapshot(row, cfg, prefix, files, read):
             raise ValueError("Coincident endpoints disagree")
 
 
-def collect_weights(pod, token, files, deadline):
-    """Download only the verified endpoint filenames from this run's worker."""
-    opener = urllib.request.build_opener(NoRedirect)
-    for seed in TWO_B_SEEDS[DUAL]:
-        for mode in ("adamw", "muon"):
-            arm = f"{mode}-{seed}"
-            row = json.loads(files[f"performance/{arm}/result.json"]["text"])
-            for step, digest in row["snapshot_sha256"].items():
-                name = f"{arm}/step-{step}.safetensors"
-                url = f"https://{pod}-8888.proxy.runpod.net/weights/{name}"
-                req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
-                for attempt in range(3):
-                    remaining = deadline - time.time()
-                    if remaining < 1:
-                        raise TimeoutError("Weight collection reached work deadline")
-                    try:
-                        with opener.open(req, timeout=min(30, remaining)) as response:
-                            data = response.read(64 * 1024**2 + 1)
-                        if len(data) > 64 * 1024**2 or hashlib.sha256(data).hexdigest() != digest:
-                            raise ValueError("Weight archive checksum mismatch")
-                        break
-                    except (OSError, TimeoutError):
-                        if attempt == 2:
-                            raise RuntimeError("Weight archive download failed") from None
-                path = Path("qwen-weights") / name
-                path.parent.mkdir(exist_ok=True, parents=True)
-                path.write_bytes(data)
-
-
 def verify(result, sha, pod, scope="all"):
     if result["commit"] != sha or result["pod"] != pod:
         raise ValueError("Worker provenance mismatch")
@@ -280,15 +251,27 @@ def run(api):
     state["allocation_minutes"] = allocation_minutes(remaining, state["rate"], scope)
     save("allocation.json", state)
     deadline = state["started"] + state["allocation_minutes"] * 60
+    stored_weights = {}
     last_progress = None
+    last_poll_error = None
     while time.time() < deadline:
         try:
             result = request(f"https://{pod}-8888.proxy.runpod.net/result", token=token, limit=20_000_000)
-        except RuntimeError:
+        except RuntimeError as exc:
+            last_poll_error = str(exc)
             time.sleep(15)
             continue
+        last_poll_error = None
+        frame = result.pop("weight_frame", None)
+        expected_weights = {}
         if "files" in result:
             save("worker.json", result)
+            if scope == DUAL:
+                if (result["commit"], result["pod"]) != (sha, pod):
+                    raise ValueError("Unexpected snapshot source")
+                expected_weights = declared_weights(result["files"])
+                if frame is not None:
+                    accept_frame(frame, expected_weights, stored_weights, Path("qwen-weights"))
             if scope in PROBED_SCOPES:
                 check_matched_capacity(result, deadline)
             progress = [result["stage"]]
@@ -300,13 +283,17 @@ def run(api):
                 print("Qwen progress", progress, flush=True)
                 last_progress = progress
         if result["status"] == "passed":
+            if scope == DUAL and stored_weights != expected_weights:
+                print(f"Verified {len(stored_weights)}/{len(expected_weights)} endpoint weight files", flush=True)
+                time.sleep(1)
+                continue
             verify(result, sha, pod, scope)
-            if scope == DUAL:
-                collect_weights(pod, token, result["files"], deadline)
             return
         if result["status"] == "failed":
             raise RuntimeError("Worker failed; inspect worker.json")
         time.sleep(15)
+    if last_poll_error:
+        raise TimeoutError(f"Budgeted allocation window elapsed. Last poll: {last_poll_error}")
     raise TimeoutError("Budgeted allocation window elapsed; inspect latest worker snapshot")
 
 
