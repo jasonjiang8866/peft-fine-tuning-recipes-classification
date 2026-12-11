@@ -1,0 +1,203 @@
+"""Read-only RunPod preflight and explicit, single-allocation MiniMind execution."""
+import argparse
+import base64
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import sys
+import time
+from urllib.parse import quote
+
+from report import ARMS, HERE, P, paired_summary, read_run, summarize
+
+REPO_ROOT = HERE.parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+from runpod.qwen.provider import REPOSITORY, Runpod, budget, finite, identity, request
+
+
+OUT = Path("minimind-evidence")
+IMAGE = json.loads((REPO_ROOT / "runpod/pod-template.json").read_text())["container_image"]
+GPU = "NVIDIA GeForce RTX 4090"
+MAX_RATE, EXTRAS, CLEANUP_S = 2.0, 1.0, 300
+
+
+def save(path, value):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+    tmp.replace(path)
+
+
+def work_seconds(usd, minutes, rate):
+    if not finite(usd, .01) or type(minutes) is not int or not 1 <= minutes <= 300 or not finite(rate, .001) or rate > MAX_RATE:
+        raise ValueError("Invalid allowance, minute cap or quote")
+    seconds = min(60 * minutes, math.floor(3600 * (usd - EXTRAS) / rate)) - CLEANUP_S
+    if seconds <= 0:
+        raise ValueError("Allowance does not cover allocation and cleanup")
+    return seconds
+
+
+def preflight(api, usd, minutes):
+    if any(p.get("env", {}).get("BENCH_OWNER") == REPOSITORY for p in api.listing("/pods", "pods")):
+        raise RuntimeError("An allocation for this repository is already present")
+    catalog = api.call("/catalog/gpus/" + quote(GPU, safe="") +
+                       "?include=AVAILABILITY&product=POD&cloud=SECURE&count=1&minCudaVersion=12.8")
+    regions = [r["id"] for r in catalog.get("dataCenters", []) if r.get("availability") in {"LOW", "MEDIUM", "HIGH"}]
+    if not regions:
+        raise RuntimeError("No eligible secure RTX 4090 placement")
+    rate = catalog.get("price", {}).get("secure")
+    seconds = work_seconds(usd, minutes, rate)
+    return dict(rate=rate, gpu=GPU, requested_regions=regions, min_cuda="12.8", image=IMAGE,
+                total_usd=usd, total_minutes=minutes, max_work_s=seconds, cleanup_reserve_s=CLEANUP_S,
+                extras_reserve_usd=EXTRAS, budget=budget(api, reserve=usd))
+
+
+def cleanup(api, owner):
+    path = OUT / "allocation.json"
+    if not path.exists():
+        return
+    state = json.loads(path.read_text())
+    if state["owner"] != owner or state["sha"] != os.environ["GITHUB_SHA"] or state["image"] != IMAGE:
+        raise RuntimeError("Cleanup identity mismatch")
+    pod_id = state.get("pod_id")
+    empty = 0
+    issued = False
+    for _ in range(16):
+        inventory = api.listing("/pods", "pods")
+        matches = [p for p in inventory if p.get("name") == owner or (pod_id and p.get("id") == pod_id)]
+        if not matches:
+            empty += 1
+            if pod_id and empty >= 2:
+                seconds = time.time() - state["start"]
+                save(OUT / "cleanup.json", dict(pod_id=pod_id, absent=True, successive_absent_reads=empty,
+                                               allocation_elapsed_s=seconds, estimated_compute_usd=seconds * state["rate"] / 3600))
+                return
+        else:
+            empty = 0
+            p = matches[0]
+            env = p.get("env", {})
+            if (len(matches) != 1 or p.get("name") != owner or p.get("image") != IMAGE
+                    or env.get("BENCH_OWNER") != REPOSITORY or env.get("BENCH_RUN") != owner
+                    or env.get("MINIMIND_SHA") != state["sha"] or (pod_id and p["id"] != pod_id)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]+", p["id"])):
+                raise RuntimeError("Provider ownership check failed")
+            pod_id = p["id"]
+            if not issued:
+                state["pod_id"] = pod_id
+                save(path, state)
+                api.call("/pods/" + pod_id, "DELETE")
+                issued = True
+        time.sleep(4)
+    raise RuntimeError("Pod identity or deletion remains unverified; reconcile before any retry")
+
+
+def receive(result, stage, sha):
+    folder = OUT / "results"
+    folder.mkdir()
+    files = result["files"]
+    expected = {"manifest.json", "pair.json"}
+    runs = [f"smoke/{arm}" for arm in ARMS]
+    if stage == "study":
+        expected.update(("frozen.json", "report.json", "paired.csv", "validation-loss.png"))
+        runs += [f"screen/{arm}-{rate:g}" for arm in ARMS for rate in P[arm + "_rates"]] + ["reference"]
+        runs += [f"confirm/{arm}-{s}" for s in P["confirmation_seeds"] for arm in ARMS]
+    expected.update(f"{r}/{file}" for r in runs for file in ("run.json", "eval.jsonl"))
+    if set(files) != expected:
+        raise ValueError("Unexpected or missing evidence files")
+    for name in sorted(expected):
+        rec = files[name]
+        data = base64.b64decode(rec["data"], validate=True)
+        if hashlib.sha256(data).hexdigest() != rec["sha256"]:
+            raise ValueError("Transferred artifact checksum mismatch")
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    manifest = json.loads((folder / "manifest.json").read_text())
+    manifest_sha = hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
+    if (manifest["kind"] != "official" or manifest["dataset_sha256"] != P["dataset_sha256"]
+            or manifest["splits"] != json.loads((HERE / "configs/splits.json").read_text())):
+        raise ValueError("Unexpected data provenance")
+    arms = [read_run(folder / "smoke" / name) for name in ARMS]
+    if paired_summary(*arms) != json.loads((folder / "pair.json").read_text()):
+        raise ValueError("Smoke summary differs from the raw traces")
+    for meta, _ in arms:
+        if (meta["phase"], meta["updates"], meta["seed"], meta["git_sha"], meta["device"], meta["manifest_sha256"]) != (
+                "smoke", P["smoke_updates"], 42, sha, "cuda", manifest_sha) or "4090" not in meta["gpu"]["name"]:
+            raise ValueError("Unexpected smoke provenance")
+    if stage == "study":
+        summary, _ = summarize(folder)
+        if summary != json.loads((folder / "report.json").read_text()):
+            raise ValueError("Returned study report does not reproduce")
+    save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})
+
+
+def launch(api, owner, sha, stage, offer):
+    token = secrets.token_urlsafe(32)
+    state = dict(offer, start=time.time(), owner=owner, sha=sha, stage=stage)
+    save(OUT / "allocation.json", state)
+    command = (f"git init -q /tmp/mm-code && cd /tmp/mm-code && git fetch -q --depth 1 "
+               f"https://github.com/{REPOSITORY}.git {sha} && git checkout -q FETCH_HEAD && "
+               "exec /opt/venv/bin/python experiments/minimind_64m_muon/pod_worker.py")
+    body = dict(name=owner, image=IMAGE, cloud="SECURE", disk=45, startSsh=False, ports=["8888/http"],
+                gpu=dict(id=GPU, count=1, minCudaVersion="12.8"), dataCenterIds=offer["requested_regions"],
+                entrypoint=["/bin/bash", "-lc"], cmd=[command],
+                env=dict(BENCH_OWNER=REPOSITORY, BENCH_RUN=owner, RESULT_TOKEN=token, MINIMIND_SHA=sha, MINIMIND_STAGE=stage))
+    pod_id = api.call("/pods", "POST", body)["id"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", pod_id):
+        raise ValueError("Invalid Pod identity")
+    state["pod_id"] = pod_id
+    save(OUT / "allocation.json", state)
+    detail = api.call("/pods/" + pod_id)
+    if detail.get("gpu", {}).get("id") != GPU or detail.get("dataCenterId") not in offer["requested_regions"]:
+        raise ValueError("Allocated hardware differs from approved offer")
+    confirmed_rate = detail.get("cost")
+    seconds = work_seconds(offer["total_usd"], offer["total_minutes"], confirmed_rate)
+    state.update(rate=confirmed_rate, region=detail["dataCenterId"], max_work_s=seconds)
+    save(OUT / "allocation.json", state)
+    deadline = state["start"] + seconds
+    while time.time() + 30 < deadline:
+        try:
+            response = request(f"https://{pod_id}-8888.proxy.runpod.net/result", token=token)
+        except RuntimeError:
+            time.sleep(5)
+            continue
+        if response["commit"] != sha or response["pod"] != pod_id:
+            raise ValueError("Worker identity mismatch")
+        if response["status"] == "passed":
+            if response["stage"] != stage:
+                raise ValueError("Unexpected worker stage")
+            receive(response, stage, sha)
+            return
+        if response["status"] == "failed":
+            raise RuntimeError(f"Worker failed in {response.get('stage')}")
+        time.sleep(6)
+    raise TimeoutError("Work window expired; begin cleanup")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("preflight", "launch", "cleanup"))
+    args = parser.parse_args()
+    owner = "minimind64m-" + identity()
+    sha = os.environ["GITHUB_SHA"]
+    if not re.fullmatch("[a-f0-9]{40}", sha):
+        raise ValueError("Invalid source revision")
+    api = Runpod()
+    OUT.mkdir(exist_ok=True)
+    if args.action == "cleanup":
+        return cleanup(api, owner)
+    offer = preflight(api, float(os.environ["MINIMIND_USD"]), int(os.environ["MINIMIND_MINUTES"]))
+    save(OUT / "preflight.json", offer)
+    if args.action == "launch":
+        stage = os.environ["MINIMIND_STAGE"]
+        if (os.environ["GITHUB_REF"] != "refs/heads/main" or os.environ["GITHUB_RUN_ATTEMPT"] != "1"
+                or os.environ.get("MINIMIND_CONFIRM_PAID") != "true" or stage not in {"smoke", "study"}):
+            raise ValueError("Expected a confirmed, first-attempt manual allocation from main")
+        launch(api, owner, sha, stage, offer)
+
+
+if __name__ == "__main__":
+    main()
