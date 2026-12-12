@@ -1,0 +1,36 @@
+name: MiniMind paired CPU acceptance
+on:
+  pull_request:
+    paths:
+      - 'experiments/minimind_64m_muon/**'
+      - '.github/workflows/minimind-*.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: experiments/minimind_64m_muon
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install torch==2.9.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+      - run: python prepare_data.py --fixture --output "$RUNNER_TEMP/mm-fixture"
+      - run: MINIMIND_TEST_CACHE="$RUNNER_TEMP/mm-fixture" python -m unittest discover -s tests -v
+      - run: python run.py --stage cpu-check --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-pair"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: minimind-cpu-pair
+          path: ${{ runner.temp }}/mm-pair/

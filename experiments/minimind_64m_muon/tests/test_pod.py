@@ -1,0 +1,55 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pod
+
+
+class LifecycleTests(unittest.TestCase):
+    def test_cost_and_time_include_reserves(self):
+        self.assertEqual(pod.work_seconds(2., 45, 1.), 2400)
+        self.assertEqual(pod.work_seconds(2., 45, 2.), 1500)
+        for bad in (.9, float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                pod.work_seconds(bad, 45, 1.)
+        with self.assertRaises(ValueError):
+            pod.work_seconds(2., 45, 2.1)
+
+    def test_preflight_uses_minimum_cuda_and_only_reads(self):
+        api = Mock()
+        api.listing.return_value = []
+        api.call.return_value = {"price": {"secure": 1.}, "dataCenters": [{"availability": "HIGH", "id": "r"}]}
+        with patch.object(pod, "budget", return_value={"balance_sufficient": True}):
+            offer = pod.preflight(api, 2., 45)
+        self.assertEqual(offer["requested_regions"], ["r"])
+        self.assertIn("minCudaVersion=12.8", api.call.call_args.args[0])
+        self.assertEqual(len(api.call.call_args.args), 1)
+
+    def test_owned_teardown_and_ambiguous_create(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pod, "OUT", Path(tmp)), \
+                patch.dict(pod.os.environ, {"GITHUB_SHA": "a" * 40}), patch.object(pod.time, "sleep"):
+            owner = "minimind64m-123-1"
+            api = Mock()
+            state = {"owner": owner, "sha": "a" * 40, "image": pod.IMAGE, "rate": 1., "start": pod.time.time()}
+            p = dict(name=owner, image=pod.IMAGE, id="x", env={"BENCH_OWNER": pod.REPOSITORY, "BENCH_RUN": owner,
+                                                               "MINIMIND_SHA": "a" * 40})
+            file = Path(tmp) / "allocation.json"
+            file.write_text(json.dumps(state))
+            api.listing.side_effect = [[p], [], []]
+            pod.cleanup(api, owner)
+            api.call.assert_called_once_with("/pods/x", "DELETE")
+            self.assertEqual(json.loads((Path(tmp) / "cleanup.json").read_text())["successive_absent_reads"], 2)
+            file.write_text(json.dumps(state))
+            api.reset_mock(side_effect=True)
+            api.listing.return_value = []
+            with self.assertRaisesRegex(RuntimeError, "unverified"):
+                pod.cleanup(api, owner)
+            api.call.assert_not_called()
+            api.listing.return_value = [dict(p, image="different-image")]
+            with self.assertRaisesRegex(RuntimeError, "ownership"):
+                pod.cleanup(api, owner)
+            api.call.assert_not_called()
