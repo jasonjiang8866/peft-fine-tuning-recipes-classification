@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from local_gpu.smoke import ROOT, launch, main
+from local_gpu.smoke import ROOT, launch, main, validate_evidence
 from runpod.validate import read_config, summarize, write_json
 
 
@@ -46,6 +46,16 @@ class LocalGpuTests(unittest.TestCase):
         with patch("local_gpu.smoke.launch") as child:
             with self.assertRaises(SystemExit) as error:
                 main(["--config", str(ROOT / "runpod/configs/performance.json")])
+            self.assertEqual(error.exception.code, 2)
+            child.assert_not_called()
+
+    def test_screen_only_mode_rejected_before_launch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("local_gpu.smoke.launch") as child:
+            config = Path(tmp) / "one-mode.json"
+            recipe = self.settings(Path(tmp))["recipe"]
+            write_json(config, dict(recipe, modes=["muon"]))
+            with self.assertRaises(SystemExit) as error:
+                main(["--config", str(config)])
             self.assertEqual(error.exception.code, 2)
             child.assert_not_called()
 
@@ -101,6 +111,27 @@ class LocalGpuTests(unittest.TestCase):
         # Use the real stdlib summarizer to keep the fixture aligned with the producer.
         summarize(suite, records)
         write_json(suite / "status.json", {"status": "passed"})
+
+    def test_evidence_tracks_selected_splits_and_the_first_split_summary(self):
+        for splits in (["validation"], ["validation", "test"]):
+            with self.subTest(splits=splits), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                recipe = dict(self.settings(root)["recipe"], eval_splits=splits)
+                self.suite_evidence(root, recipe)
+                suite = root / "suite"
+                for path in suite.glob("*/result.json"):
+                    row = json.loads(path.read_text())
+                    row["validation"] = row.pop("test")
+                    if "test" in splits:
+                        row["test"] = dict(row["validation"], eval_f1=0.7)
+                    write_json(path, row)
+                validate_evidence(suite, recipe)
+                path = suite / "muon-42-resumed/result.json"
+                row = json.loads(path.read_text())
+                del row[splits[-1]]
+                write_json(path, row)
+                with self.assertRaisesRegex(ValueError, "missing metrics"):
+                    validate_evidence(suite, recipe)
 
     def test_passed_status_requires_complete_evidence(self):
         for missing in ("summary.json", "summary.md", "summary.csv", "adamw-42/result.json",

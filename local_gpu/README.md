@@ -55,6 +55,11 @@ use `tail -f <printed-path>/console.log` and later `suite/adamw-42.log` or
 | GPU selection | `CUDA_VISIBLE_DEVICES=0` | Set `CUDA_VISIBLE_DEVICES` to one GPU index/UUID |
 | Smoke recipe | `<repo>/runpod/configs/smoke.json` | `--config` |
 
+Custom smoke recipes must run both optimizers with checkpoint recovery. The launcher
+checks every configured evaluation split and compares the summary against the first
+split, which defaults to `test`. Remove the single-optimizer sweep's `modes` override
+before using a recipe here.
+
 CLI options take precedence over environment variables. Relative overrides are
 relative to the invoking working directory; default repository paths work from
 any directory. An explicitly empty GPU visibility mask is rejected rather than

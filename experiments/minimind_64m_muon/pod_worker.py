@@ -1,0 +1,70 @@
+"""Serve this Pod's experiment receipts to its owning Actions run."""
+import base64
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = Path("/tmp/minimind-job")
+RESULT = {"status": "booting"}
+
+
+def work():
+    global RESULT
+    stage = "dependencies"
+    try:
+        ROOT.mkdir(exist_ok=False)
+        RESULT = {"status": "running", "stage": stage}
+        subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(HERE / "requirements.txt")], check=True)
+        stage = "prepare"
+        RESULT = {"status": "running", "stage": stage}
+        cache, out = ROOT / "cache", ROOT / "results"
+        subprocess.run([sys.executable, str(HERE / "prepare_data.py"), "--output", str(cache)], check=True)
+        stage = os.environ["MINIMIND_STAGE"]
+        RESULT = {"status": "running", "stage": stage}
+        subprocess.run([sys.executable, str(HERE / "run.py"), "--stage", stage,
+                        "--cache", str(cache), "--output", str(out)], check=True)
+        files = {}
+        total = 0
+        for path in [cache / "manifest.json", *sorted(out.rglob("*"))]:
+            if not path.is_file() or path.is_symlink() or path.suffix not in {".json", ".jsonl", ".csv", ".png"}:
+                continue
+            total += path.stat().st_size
+            if total > 4_000_000:
+                raise ValueError("Experiment evidence exceeded transfer limit")
+            data = path.read_bytes()
+            name = "manifest.json" if path.parent == cache else str(path.relative_to(out))
+            files[name] = dict(sha256=hashlib.sha256(data).hexdigest(), data=base64.b64encode(data).decode())
+        RESULT = dict(status="passed", stage=stage, files=files)
+    except Exception as exc:
+        RESULT = dict(status="failed", stage=stage, error=type(exc).__name__)
+        raise
+
+
+class Results(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + os.environ["RESULT_TOKEN"]):
+            self.send_error(403)
+            return
+        if self.path != "/result":
+            self.send_error(404)
+            return
+        payload = json.dumps(dict(**RESULT, commit=os.environ["MINIMIND_SHA"], pod=os.environ["RUNPOD_POD_ID"])).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("0.0.0.0", 8888), Results)
+    threading.Thread(target=work, daemon=True).start()
+    server.serve_forever()

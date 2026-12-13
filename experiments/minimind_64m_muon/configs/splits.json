@@ -1,0 +1,5 @@
+{
+  "train": {"documents": 1244554, "sha256": "dfdeec89b026cf352bb9ea56279e936f2ceb0ea1d48f67c0b6a54a2b8b6f89a8"},
+  "tune": {"documents": 512, "sha256": "be67148fecb7917f45c42646852237b8d975eaa5cb20cdba126577860f813bd0"},
+  "eval": {"documents": 512, "sha256": "5796bc69db0225365debbc739e6ddcb188cbcfd9ad251b55cd0eb51a3f73ae69"}
+}

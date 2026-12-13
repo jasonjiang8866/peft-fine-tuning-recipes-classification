@@ -28,6 +28,8 @@ def plan(args):
     recipe = read_config(config)
     if not recipe["checkpoint_step"]:
         raise ValueError("Local smoke requires checkpoint/resume validation; use a smoke config")
+    if "modes" in recipe:
+        raise ValueError("Local smoke requires both AdamW and Muon. Remove the screen-only modes override.")
     venv = absolute(args.venv)
     python = absolute(args.python) if args.python else venv / "bin/python"
     env = os.environ.copy()
@@ -88,6 +90,7 @@ def validate_evidence(suite, recipe):
     require(all(isinstance(resolved.get(k), str) and resolved[k]
                 for k in ("model_revision", "dataset_revision")) and
             same_path(resolved.get("data_root"), suite), config_path, "missing resolved revisions/data root")
+    splits = recipe.get("eval_splits", ["test"])
     summary_path = suite / "summary.json"
     summary = read(summary_path)
     for name in ("summary.md", "summary.csv"):
@@ -128,11 +131,15 @@ def validate_evidence(suite, recipe):
                     (same_path(report["resumed_from"], checkpoint) if resumed else report["resumed_from"] is None) and
                     report.get("performance_eligible") is False, path, "run identity/config/steps/resume mismatch")
             try:
+                # The shared suite summarizes the first requested split.
+                primary = report[splits[0]]
                 metrics = {"mean_step_ms": report["timing"]["mean_ms"],
                            "examples_per_second": report["timing"]["examples_per_second"],
-                           "accuracy": report["test"]["eval_accuracy"], "f1": report["test"]["eval_f1"],
+                           "accuracy": primary["eval_accuracy"], "f1": primary["eval_f1"],
                            "train_peak_mib": report["peak_cuda"]["train"]["allocated_mib"]}
-                values = [*metrics.values(), report["train_loss"], report["test"]["eval_loss"]]
+                values = [*metrics.values(), report["train_loss"]]
+                for split in splits:
+                    values.extend(report[split][key] for key in ("eval_loss", "eval_accuracy", "eval_f1"))
             except (KeyError, TypeError) as error:
                 raise ValueError(f"Incomplete GPU evidence: {path}: missing metrics") from error
             require(all(number(v) for v in values), path, "nonfinite/invalid metrics")

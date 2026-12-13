@@ -1,6 +1,62 @@
 # PEFT Fine-tuning Recipes for Classification
 
-A collection of Parameter Efficient Fine-Tuning (PEFT) recipes for text classification tasks using LoRA (Low-Rank Adaptation) and Llama models. This repository demonstrates how to fine-tune large language models efficiently for classification tasks using quantization and LoRA adapters.
+Fine-tune a quantized language model for text classification with LoRA. The default recipe uses Llama-3.2-1B-Instruct. The GPU benchmarks below compare AdamW and Muon on AG News using the public Qwen3.5 text backbones.
+
+## Qwen3.5-2B optimizer results
+
+**On fresh seeds 55–58, Muon led AdamW by 0.657 percentage points in validation weighted F1 at 180 seconds and by 1.492 points at 200 steps.** Each pair ran on an RTX 4090 with the same data and a frozen 8-bit backbone. The Muon arm used Muon at `0.002` for the LoRA matrices and AdamW at `0.0002` for the classifier. The baseline used AdamW at `0.0002` for both.
+
+| Training budget per optimizer | Seeds | AdamW validation weighted F1 | Muon validation weighted F1 | Muon − AdamW (pp) | Muon wins |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 200 steps, baseline | 42–44 | 90.754% | 91.315% | +0.561 | 1/3 |
+| 200 steps, confirmation | 45–50 | 90.856% | 91.178% | +0.322 | 5/6 |
+| 200 steps, matched seeds | 51–54 | 91.215% | 91.777% | +0.561 | 3/4 |
+| 180 seconds | 51–54 | 90.568% | 90.709% | +0.141 | 2/4 |
+| 200 steps, same trajectory | 55–58 | 90.239% | 91.731% | +1.492 | 3/4 |
+| 180 seconds, same trajectory | 55–58 | 90.027% | 90.683% | +0.657 | 3/4 |
+
+For seeds 55–58, the 180-second mean advantage remained positive when dropping any one seed (+0.203 to +1.280 points). AdamW led at both endpoints on seed 57. Muon averaged 158.25 steps in the timed budget and AdamW averaged 171. The archived predictions reproduce both endpoints. The workflow failed during weight download after training and evaluation had finished. [Per-seed results, artifacts and replay](runpod/qwen/README.md#single-trajectory-budget-comparison-on-seeds-5558)
+
+At 200 steps the six-seed advantage stayed positive after dropping any one seed, and Muon took 6.81% longer per step. On seeds 51–54 at 180 seconds AdamW averaged 165 steps and Muon 153.25. Omitting seed 53 put AdamW ahead by 0.346 percentage points, so the equal-time result falls short of the same quality criterion. On the same four seeds at 200 steps, leaving one seed out gave a mean Muon advantage of +0.324 to +0.909 points. Mean step time was 910 ms for AdamW and 949 ms for Muon (+4.27%). The two budgets used separate RTX 4090 allocations. [Matched results and CPU reproduction](runpod/qwen/README.md#compare-both-training-budgets-on-seeds-5154)
+
+[Fixed-step results and runs](runpod/qwen/README.md#2b-baseline-and-fresh-seed-confirmation) · [Equal-time results and CPU reproduction](runpod/qwen/README.md#equal-training-time-on-qwen35-2b) · [Equal-time GPU run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962)
+
+## Qwen3.5-0.8B optimizer results
+
+At the initial Muon learning rate of `0.02`, AdamW won all three seeds on test accuracy. A validation sweep selected `0.002` for Muon. At that rate each optimizer won one of the two confirmation seeds on validation weighted F1. The 2B experiments used this selected rate.
+
+<details>
+<summary>0.8B per-seed results and learning-rate sweep</summary>
+
+### Fixed Muon learning rate (0.02)
+
+On AG News, AdamW reached **88.48% mean test accuracy** across three training seeds. Muon on the LoRA matrices reached **82.75%**. AdamW led by 3.52–7.23 percentage points in the paired runs.
+
+| Training seed | AdamW accuracy | Muon accuracy | AdamW weighted F1 | Muon weighted F1 |
+| --- | ---: | ---: | ---: | ---: |
+| 42 | 88.87% | 81.64% | 0.8883 | 0.8150 |
+| 43 | 88.28% | 81.84% | 0.8826 | 0.8195 |
+| 44 | 88.28% | 84.77% | 0.8825 | 0.8467 |
+| **Mean** | **88.48%** | **82.75%** | **0.8845** | **0.8271** |
+
+Each pair trained for 200 optimizer steps on the same RTX 4090 and used the same 1,024 test examples. Both arms used an 8-bit frozen backbone, bf16 compute and 48 rank-16 LoRA matrices. AdamW used a peak learning rate of `2e-4`. The Muon arm used `0.02` for the adapters and AdamW at `2e-4` for the classification head. The comparison covers these fixed learning rates and this training budget.
+
+After excluding the first 20 steps of each run, mean synchronized step time was **1.098 s for AdamW** and **1.135 s for Muon**. Both optimizers also passed the separate 12-step checkpoint test, with zero maximum tensor difference between uninterrupted and resumed runs.
+
+[Seed 42 run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/44840725315) · [Seeds 43 and 44 run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/44843308233) · [Reproduction guide](runpod/qwen/README.md) · [Training profile](runpod/qwen/performance.json)
+
+### Validation-selected Muon learning rate (0.002)
+
+At seed 42, Muon validation weighted F1 was 0.8599 at 0.02, 0.8648 at 0.006 and **0.9079 at 0.002**. AdamW scored 0.9083. The screen used 1,024 stratified examples held out from the AG News training split. The winning rate was locked before confirmation. Each optimizer used its own fresh 200-step run for each confirmation seed.
+
+| Seed | Validation F1, AdamW / Muon | Test F1, AdamW / Muon | Test accuracy, AdamW / Muon |
+| --- | --- | --- | --- |
+| 43 | 0.9061 / 0.9089 | 0.8766 / 0.8856 | 87.70% / 88.57% |
+| 44 | 0.8979 / 0.8780 | 0.8787 / 0.8818 | 87.89% / 88.18% |
+
+Muon led by 0.59 percentage points in mean accuracy on the previously used 1,024 test examples. Validation F1 favored a different optimizer at each seed. Mean synchronized step time was 1.011 s for AdamW and 1.107 s for Muon on the same RTX 4090. [Learning-rate screen and paired confirmation](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/45010941362)
+
+</details>
 
 ## Features
 
@@ -18,9 +74,15 @@ suite without launching a cloud GPU or changing the normal training environment.
 
 ### Prerequisites
 
-- Python 3.9 or higher
+- Python 3.12 or higher
 - NVIDIA GPU with CUDA support (recommended)
 - [UV package manager](https://github.com/astral-sh/uv) for dependency management
+
+To export the recipe using only its locked notebook dependencies, run the following command.
+
+```bash
+uv run --locked --only-group dev jupyter nbconvert --to html finetuning.ipynb
+```
 
 ### Installation
 
@@ -124,7 +186,7 @@ uv run python training.py
    jupyter notebook finetuning.ipynb
    ```
 
-## Optional Muon benchmark
+## Optional Llama Muon benchmark
 
 `python training.py` and `python setup.py train` still use Hugging Face Trainer's
 default AdamW optimizer. To compare that path with built-in `torch.optim.Muon`,
@@ -176,19 +238,17 @@ through test evaluation. Step timing excludes data preparation, initial model
 loading, validation and test evaluation. A short `--max-steps` run checks the
 code path but its final accuracy is not a convergence result.
 
-The project-wide minimum is Python >=3.9 and torch >=2.0. Environments differ:
+The project requires Python 3.12 or newer and torch 2.0 or newer.
 
 | Environment | What runs | Upgrade for the Muon arm |
 | --- | --- | --- |
 | Checked-in `uv.lock`: torch 2.8.0 | AdamW; Muon recorded as skipped | Install PyTorch >=2.9 with matching CUDA wheel/driver in an isolated environment |
-| Python 3.9 | Existing recipe (if its dependencies resolve) | Also move to Python >=3.10 for PyTorch >=2.9 |
 | PyTorch build exposing `torch.optim.Muon` | Both benchmark arms | None; the runner detects the feature directly |
 | `tonyf/muonium` experiment | Outside this benchmark | Python >=3.12 and PyTorch >=2.12.1 |
 
 PyTorch 2.9 introduced the [built-in optimizer](https://docs.pytorch.org/docs/stable/generated/torch.optim.Muon.html).
-[`tonyf/muonium`](https://github.com/tonyf/muonium) is a separate DTensor-based
-implementation and is not installed by this patch. The project's minimum
-dependency and lockfile are unchanged.
+[`tonyf/muonium`](https://github.com/tonyf/muonium) provides a separate
+DTensor-based implementation.
 
 ### Regression tests and CI
 
@@ -208,7 +268,8 @@ to check that an unset/empty benchmark switch imports no benchmark code,
 passes no optimizer/callback overrides, and preserves the default arguments.
 This verifies entry-point wiring, not a real Trainer training run.
 
-CI runs that suite on Python 3.9–3.14 without installing project dependencies.
+CI runs that suite on Python 3.12–3.14. It also exports `finetuning.ipynb`
+to HTML with the locked notebook dependencies on Python 3.12 and 3.13.
 A separate Python 3.12 job installs only `torch==2.9.0` from the CPU wheel index
 and runs `tests/test_optimizer_pair_cpu.py`. Locally, in an environment with
 native Muon, run it with:
@@ -232,11 +293,7 @@ Trainer/Accelerate version, mixed precision, checkpoint orchestration, or
 integrations that inspect optimizer internals. Benchmark checkpoints remain
 disabled, and distributed execution is outside this runner's scope.
 
-The actual 8-bit/bf16 PEFT recipe still needs the CUDA smoke run above to
-validate Trainer/Accelerate wrapping, quantized model gradients, device
-placement, and callbacks. CUDA timing/memory measurements and any performance
-or convergence comparison require real GPU runs; passing CI supplies none of
-those results. No default dependency requirement or lockfile is changed.
+The real-GPU results above cover the Qwen3.5 profiles. CUDA validation of the Llama recipe is still pending.
 
 ## Training Results Visualization
 

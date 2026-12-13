@@ -1,0 +1,69 @@
+name: MiniMind 64M optimizer experiment
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Experiment on one RTX 4090
+        type: choice
+        options: [smoke, study]
+        default: smoke
+      total_usd:
+        description: Total allowance including transient storage and cleanup
+        type: string
+        required: true
+      total_minutes:
+        description: Maximum allocation minutes including cleanup
+        type: string
+        required: true
+      confirm_paid:
+        description: Create one budgeted Pod (false runs read-only preflight)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: qwen35-paid-gpu
+  cancel-in-progress: false
+jobs:
+  experiment:
+    if: github.repository == 'jasonjiang8866/peft-fine-tuning-recipes-classification' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 320
+    env:
+      MINIMIND_USD: ${{ inputs.total_usd }}
+      MINIMIND_MINUTES: ${{ inputs.total_minutes }}
+      MINIMIND_STAGE: ${{ inputs.stage }}
+      MINIMIND_CONFIRM_PAID: ${{ inputs.confirm_paid }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check the pinned runtime and package resolution
+        if: inputs.confirm_paid
+        timeout-minutes: 12
+        run: |
+          image=$(jq -er .container_image runpod/pod-template.json)
+          docker run --rm -v "$PWD/experiments/minimind_64m_muon:/experiment:ro" "$image" \
+            /opt/venv/bin/python -m pip install --dry-run -r /experiment/requirements.txt
+      - name: Read placement and budget
+        if: '!inputs.confirm_paid'
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: python experiments/minimind_64m_muon/pod.py preflight
+      - name: Run the selected experiment
+        if: inputs.confirm_paid
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: python experiments/minimind_64m_muon/pod.py launch
+      - name: Delete the owned Pod and verify absence
+        if: always() && hashFiles('minimind-evidence/allocation.json') != ''
+        timeout-minutes: 5
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: python experiments/minimind_64m_muon/pod.py cleanup
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: minimind-64m-evidence
+          path: minimind-evidence/
+          retention-days: 30

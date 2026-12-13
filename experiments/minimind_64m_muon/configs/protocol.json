@@ -1,0 +1,18 @@
+{
+  "model_revision": "96de8920ad12d888fb5c1c8ab4a42065f4c2ed98",
+  "model_files": {
+    "model_minimind.py": "333fd29bf3b25009542fad58a304b00a214fbadc0a379b669e1130e68d1cae53",
+    "tokenizer.json": "71f32c68cf63a15355a8fc171b7594b3d41870fe0ddb54fc6aefa55f73a4a668",
+    "tokenizer_config.json": "d7cd6a60c9f191c4f9ffec69b2eb289ad2f960366724f328b681ae1e46e4c110"
+  },
+  "dataset_revision": "312afb4f76391145c6902f765bb51691c09a12f5",
+  "dataset_sha256": "6dd6716c84ab36897bdbfc7f88e04f4441c48c1ab7ecee88ce0b0e7d4685560c",
+  "sequence_length": 512, "heldout_documents": 512,
+  "effective_batch": 16, "microbatch": 4, "max_updates": 800, "eval_every": 20,
+  "smoke_updates": 20, "screen_updates": 200,
+  "calibration_updates": [200, 400, 600], "primary_update": 400,
+  "screen_seed": 17, "reference_seed": 19, "confirmation_seeds": [42, 123, 456],
+  "adamw_rates": [0.00025, 0.0005, 0.001], "muon_rates": [0.005, 0.01, 0.02],
+  "aux_lr": 0.0005, "smoke_muon_lr": 0.01, "weight_decay": 0.01,
+  "warmup_updates": 40, "grad_clip": 1.0, "minimum_saving_pct": 15
+}

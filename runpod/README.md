@@ -2,9 +2,9 @@
 
 This is an **opt-in single-GPU Pod workload**, not a Serverless handler. It reuses
 `BenchmarkRun.trainer_kwargs`, the parameter audit, `OptimizerPair`, and synchronized
-step timer from `benchmark_muon.py`. Neither `training.py`, `pyproject.toml` nor
-`uv.lock` is changed. The separate environment deliberately selects torch 2.9.0
-with CUDA 12.8 and pinned direct HF/bitsandbytes dependencies.
+step timer from `benchmark_muon.py`. The separate RunPod environment uses
+torch 2.9.0 with CUDA 12.8 and pins its Hugging Face and bitsandbytes
+dependencies in `runpod/requirements.txt`.
 
 ## Fastest path: existing RunPod GPU Pod
 
