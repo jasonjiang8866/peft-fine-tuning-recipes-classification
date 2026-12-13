@@ -5,7 +5,7 @@ on:
       stage:
         description: Experiment on one RTX 4090
         type: choice
-        options: [smoke, study]
+        options: [smoke, study, extended]
         default: smoke
       total_usd:
         description: Total allowance including transient storage and cleanup

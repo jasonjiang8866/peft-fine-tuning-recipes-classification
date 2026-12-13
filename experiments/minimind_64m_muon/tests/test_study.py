@@ -1,18 +1,22 @@
 """Exercise the full reporting entry point without treating fabricated times as evidence."""
+import base64
 import hashlib
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pod
 import report
+import run
+from protocol import HERE, P, STUDIES, fingerprint
 
 
-def write_run(path, phase, arm, rate, seed, slope=0.01):
-    p = report.P
-    steps = p["screen_updates"] if phase == "screen" else p["max_updates"]
+def write_run(path, phase, arm, rate, seed, slope=0.01, p=P, manifest_hash="dataset"):
+    steps = {"smoke": p["smoke_updates"], "screen": p["screen_updates"]}.get(phase, p["max_updates"])
     cadence = p["eval_every"]
     rows = []
     for step in range(0, steps + 1, cadence):
@@ -22,10 +26,14 @@ def write_run(path, phase, arm, rate, seed, slope=0.01):
     raw = "".join(json.dumps(r) + "\n" for r in rows).encode()
     path.mkdir(parents=True, exist_ok=True)
     (path / "eval.jsonl").write_bytes(raw)
+    aux = dict(lr=p["aux_lr"], weight_decay=p["weight_decay"], decoupled_weight_decay=True)
+    matrix = dict(aux, lr=rate) if arm == "adamw" else dict(lr=rate, weight_decay=p["weight_decay"], ns_steps=5)
     meta = dict(phase=phase, arm=arm, seed=seed, updates=steps, eval_every=cadence, matrix_lr=rate,
-                data_kind="official", device="cuda", dtype="bf16", sdpa="flash", gpu={"uuid": "fixture"},
-                versions={}, git_sha="fixture", code_hashes={}, manifest_sha256="dataset", protocol_sha256="protocol",
-                initial_sha256=f"weights-{seed}", order_sha256=f"order-{seed}", model_revision="upstream",
+                optimizer_settings=[matrix, aux],
+                data_kind="official", device="cuda", dtype="bf16-autocast-fp32-weights", sdpa="FLASH_ATTENTION",
+                gpu={"uuid": "fixture", "name": pod.GPU},
+                versions={}, git_sha="fixture", code_hashes={}, manifest_sha256=manifest_hash, protocol_sha256=fingerprint(p),
+                initial_sha256=f"weights-{seed}", order_sha256=f"order-{seed}", model_revision=p["model_revision"],
                 split="tune" if phase == "screen" else "eval", batch=16, microbatch=4, sequence_length=512,
                 parameters=[], val_documents=512, valid_training_tokens=rows[-1]["train_tokens"],
                 peak_vram_bytes=1000, eval_sha256=hashlib.sha256(raw).hexdigest())
@@ -63,6 +71,14 @@ class StudyTests(unittest.TestCase):
         self.assertIsNone(result["median_saving_pct"])
         self.assertEqual(result["pairs"][0]["muon"]["primary"]["status"], "right_censored")
 
+    def test_optimizer_lr_must_match_reported_value(self):
+        path = self.root / "confirm/muon-42/run.json"
+        meta = json.loads(path.read_text())
+        meta["optimizer_settings"][0]["lr"] *= 2
+        path.write_text(json.dumps(meta))
+        with self.assertRaisesRegex(ValueError, "Optimizer settings"):
+            report.summarize(self.root)
+
     def test_swapped_initial_weights_and_changed_target_rejected(self):
         path = self.root / "confirm/muon-42/run.json"
         original = path.read_text()
@@ -78,3 +94,89 @@ class StudyTests(unittest.TestCase):
         lock.write_text(json.dumps(frozen))
         with self.assertRaisesRegex(ValueError, "Frozen targets"):
             report.summarize(self.root)
+
+
+class ExtendedTests(unittest.TestCase):
+    def test_separate_protocol_and_balanced_budget(self):
+        p = STUDIES["extended"]
+        self.assertEqual(fingerprint(P), "97576a79c40754e6c10e496af86848bbc3c439f14c99fab1a5808d485b45ca77")
+        self.assertNotEqual(fingerprint(p), fingerprint(P))
+        self.assertEqual((P["max_updates"], p["max_updates"], p["primary_update"]), (800, 1600, 1000))
+        seeds = [p["screen_seed"], p["reference_seed"], *p["confirmation_seeds"]]
+        self.assertEqual(len(set(seeds)), 6)
+        self.assertFalse(set(seeds) & {P["screen_seed"], P["reference_seed"], *P["confirmation_seeds"]})
+        self.assertEqual(p["prior_target"], 5.378384489898335)
+        for arm in report.ARMS:
+            grid = p[arm + "_rates"]
+            self.assertEqual(len(set(grid)), 5)
+            self.assertTrue(set(P[arm + "_rates"]) < set(grid))
+        self.assertLess(min(p["adamw_rates"]), min(P["adamw_rates"]))
+        self.assertGreater(max(p["muon_rates"]), max(P["muon_rates"]))
+
+    def test_full_plan_freeze_transfer_and_censoring(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        dest = Path(tmp.name)
+        root = dest / "out"
+        p = STUDIES["extended"]
+        manifest = dict(kind="official", dataset_revision=P["dataset_revision"], dataset_sha256=P["dataset_sha256"],
+                        sequence_length=P["sequence_length"], model_revision=P["model_revision"],
+                        protocol_sha256=fingerprint(P), splits=json.loads((HERE / "configs/splits.json").read_text()))
+        raw = json.dumps(manifest).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        order = []
+
+        def fake_train(cmd, check):
+            self.assertTrue(check)
+            params = dict(zip(cmd[2::2], cmd[3::2], strict=True))
+            self.assertEqual(params["--protocol"], "extended")
+            phase, arm = params["--phase"], params["--arm"]
+            seed = int(params["--seed"])
+            order.append((phase, arm, seed))
+            if phase == "confirm":
+                self.assertTrue((root / "frozen.json").exists())
+            rate = float(params.get("--matrix-lr", 0.0005 if arm == "adamw" else 0.01))
+            write_run(Path(params["--output"]), phase, arm, rate, seed, .004, p, digest)
+
+        with patch.object(run, "subprocess") as child:
+            child.run.side_effect = fake_train
+            self.assertEqual(run.run_stage("extended", dest, root), {"decision": "scale_up"})
+        self.assertEqual(len(order), 21)
+        self.assertEqual(order[:2], [("smoke", "adamw", 42), ("smoke", "muon", 42)])
+        self.assertEqual(order[12], ("reference", "adamw", 29))
+        self.assertEqual(order[13::2], [("confirm", "adamw", 789), ("confirm", "muon", 1011),
+                                         ("confirm", "adamw", 1213), ("confirm", "muon", 1415)])
+        (root / "manifest.json").write_bytes(raw)
+        files = {}
+        for file in root.rglob("*"):
+            if file.is_file():
+                data = file.read_bytes()
+                files[str(file.relative_to(root))] = dict(data=base64.b64encode(data).decode(),
+                                                         sha256=hashlib.sha256(data).hexdigest())
+        self.assertEqual(len(files), 48)
+        with patch.object(pod, "OUT", dest):
+            pod.receive({"files": files}, "extended", "fixture")
+        self.assertEqual(len(json.loads((dest / "checksums.json").read_text())), 48)
+        result = json.loads((root / "report.json").read_text())
+        self.assertEqual(len((root / "paired.csv").read_text().splitlines()), 9)
+        self.assertEqual(result["primary_loss"], 6.0)
+        self.assertEqual(result["boundary_winners"], ["adamw", "muon"])
+        self.assertAlmostEqual(result["target_comparisons"]["prior_study"]["wall_saving_pct"], 28)
+        self.assertEqual(result["target_comparisons"]["1400"]["reached"], {"adamw": 4, "muon": 4})
+        with self.assertRaises(ValueError):
+            report.summarize(root, P)
+        # Even if both arms agree, selecting on the tuning split during confirmation must fail.
+        for arm in report.ARMS:
+            path = root / f"confirm/{arm}-789/run.json"
+            meta = json.loads(path.read_text())
+            path.write_text(json.dumps(dict(meta, split="tune")))
+        with self.assertRaisesRegex(ValueError, "protocol or split"):
+            report.summarize(root, p)
+        for arm in report.ARMS:
+            slope = .001 if arm == "muon" else .004
+            write_run(root / f"confirm/{arm}-789", "confirm", arm, min(p[arm + "_rates"]), 789, slope, p, digest)
+        result, _ = report.summarize(root, p)
+        self.assertEqual(result["decision"], "incomplete")
+        self.assertIsNone(result["median_saving_pct"])
+        self.assertIsNone(result["target_comparisons"]["prior_study"]["training_saving_pct"])
+        self.assertEqual(result["target_comparisons"]["1000"]["reached"]["muon"], 3)

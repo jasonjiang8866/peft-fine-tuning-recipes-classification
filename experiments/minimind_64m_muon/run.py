@@ -5,13 +5,17 @@ from pathlib import Path
 import subprocess
 import sys
 
-from report import ARMS, HERE, P, freeze, paired_summary, read_run, reference_lock, report, screen_name
+from protocol import HERE, STUDIES
+from report import ARMS, freeze, paired_summary, read_run, reference_lock, report, screen_name
 
 
 def run_stage(stage, cache, out):
+    protocol = "study" if stage in ("cpu-check", "smoke") else stage
+    config = STUDIES[protocol]
     out.mkdir(parents=True, exist_ok=False)
     def arm(phase, name, seed, dest, rate=None):
-        cmd = [sys.executable, str(HERE / "train.py"), "--phase", phase, "--arm", name, "--seed", str(seed),
+        cmd = [sys.executable, str(HERE / "train.py"), "--protocol", protocol,
+               "--phase", phase, "--arm", name, "--seed", str(seed),
                "--cache", str(cache), "--output", str(dest)]
         if rate is not None:
             cmd.extend(["--matrix-lr", str(rate)])
@@ -25,25 +29,25 @@ def run_stage(stage, cache, out):
     check = "cpu-check" if stage == "cpu-check" else "smoke"
     summary = pair(check, 42, ARMS, {n: out / check / n for n in ARMS})
     (out / "pair.json").write_text(json.dumps(summary, indent=2) + "\n")
-    if stage != "study":
+    if stage not in STUDIES:
         return summary
-    for i in range(len(P["adamw_rates"])):
+    for i in range(len(config["adamw_rates"])):
         for name in (ARMS if i % 2 == 0 else reversed(ARMS)):
-            rate = P[name + "_rates"][i]
-            arm("screen", name, P["screen_seed"], out / "screen" / screen_name(name, rate), rate)
-    rates, hashes = freeze(out)
-    arm("reference", "adamw", P["reference_seed"], out / "reference", rates["adamw"])
+            rate = config[name + "_rates"][i]
+            arm("screen", name, config["screen_seed"], out / "screen" / screen_name(name, rate), rate)
+    rates, hashes = freeze(out, config)
+    arm("reference", "adamw", config["reference_seed"], out / "reference", rates["adamw"])
     with (out / "frozen.json").open("x") as lock:
-        json.dump(reference_lock(out, rates, hashes), lock, sort_keys=True, indent=2)
-    for i, seed in enumerate(P["confirmation_seeds"]):
+        json.dump(reference_lock(out, rates, hashes, config), lock, sort_keys=True, indent=2)
+    for i, seed in enumerate(config["confirmation_seeds"]):
         paths = {name: out / "confirm" / f"{name}-{seed}" for name in ARMS}
         pair("confirm", seed, ARMS if i % 2 == 0 else reversed(ARMS), paths, rates)
-    return {"decision": report(out)}
+    return {"decision": report(out, config)}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", required=True, choices=("cpu-check", "smoke", "study"))
+    parser.add_argument("--stage", required=True, choices=("cpu-check", "smoke", *STUDIES))
     parser.add_argument("--cache", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
