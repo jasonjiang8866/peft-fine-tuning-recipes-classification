@@ -62,6 +62,24 @@ class ModelTests(unittest.TestCase):
         cls.cache = Path(os.environ["MINIMIND_TEST_CACHE"])
         cls.model = train.load_model(cls.cache, 42)
 
+    def test_extended_learning_rate_horizon_and_seeds(self):
+        from argparse import Namespace
+        from protocol import STUDIES
+        p = STUDIES["extended"]
+        self.assertEqual(self.train.lr_scale(800), 0)
+        self.assertGreater(self.train.lr_scale(800, p), .5)
+        self.assertEqual(self.train.lr_scale(1600, p), 0)
+        self.assertEqual(self.train.lr_scale(40, p), 1)
+        args = Namespace(phase="screen", arm="muon", matrix_lr=.04, seed=23)
+        self.assertEqual(self.train.profile(args, p), (.04, 400))
+        with self.assertRaisesRegex(ValueError, "preregistered"):
+            self.train.profile(args)
+        args.phase, args.seed = "confirm", 42
+        with self.assertRaisesRegex(ValueError, "confirmation seed"):
+            self.train.profile(args, p)
+        args.seed = 789
+        self.assertEqual(self.train.profile(args, p), (.04, 1600))
+
     def test_pinned_model_and_tied_weight_updated_once(self):
         model, torch = self.model, self.torch
         matrices, aux, audit = self.train.partition(model)

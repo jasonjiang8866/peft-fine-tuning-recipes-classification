@@ -12,7 +12,8 @@ import sys
 import time
 from urllib.parse import quote
 
-from report import ARMS, HERE, P, paired_summary, read_run, summarize
+from protocol import HERE, P, STUDIES, fingerprint
+from report import ARMS, check_protocol, paired_summary, read_run, screen_name, summarize
 
 REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -95,15 +96,16 @@ def cleanup(api, owner):
 
 
 def receive(result, stage, sha):
+    config = P if stage == "smoke" else STUDIES[stage]
     folder = OUT / "results"
     folder.mkdir()
     files = result["files"]
     expected = {"manifest.json", "pair.json"}
     runs = [f"smoke/{arm}" for arm in ARMS]
-    if stage == "study":
+    if stage in STUDIES:
         expected.update(("frozen.json", "report.json", "paired.csv", "validation-loss.png"))
-        runs += [f"screen/{arm}-{rate:g}" for arm in ARMS for rate in P[arm + "_rates"]] + ["reference"]
-        runs += [f"confirm/{arm}-{s}" for s in P["confirmation_seeds"] for arm in ARMS]
+        runs += [f"screen/{screen_name(arm, rate)}" for arm in ARMS for rate in config[arm + "_rates"]] + ["reference"]
+        runs += [f"confirm/{arm}-{s}" for s in config["confirmation_seeds"] for arm in ARMS]
     expected.update(f"{r}/{file}" for r in runs for file in ("run.json", "eval.jsonl"))
     if set(files) != expected:
         raise ValueError("Unexpected or missing evidence files")
@@ -118,17 +120,24 @@ def receive(result, stage, sha):
     manifest = json.loads((folder / "manifest.json").read_text())
     manifest_sha = hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
     if (manifest["kind"] != "official" or manifest["dataset_sha256"] != P["dataset_sha256"]
+            or manifest["protocol_sha256"] != fingerprint(P) or manifest["model_revision"] != P["model_revision"]
+            or manifest["dataset_revision"] != P["dataset_revision"] or manifest["sequence_length"] != P["sequence_length"]
             or manifest["splits"] != json.loads((HERE / "configs/splits.json").read_text())):
         raise ValueError("Unexpected data provenance")
     arms = [read_run(folder / "smoke" / name) for name in ARMS]
     if paired_summary(*arms) != json.loads((folder / "pair.json").read_text()):
         raise ValueError("Smoke summary differs from the raw traces")
     for meta, _ in arms:
+        check_protocol(meta, config, "eval")
         if (meta["phase"], meta["updates"], meta["seed"], meta["git_sha"], meta["device"], meta["manifest_sha256"]) != (
                 "smoke", P["smoke_updates"], 42, sha, "cuda", manifest_sha) or "4090" not in meta["gpu"]["name"]:
             raise ValueError("Unexpected smoke provenance")
-    if stage == "study":
-        summary, _ = summarize(folder)
+    if stage in STUDIES:
+        ref, _ = read_run(folder / "reference")
+        if any(ref[k] != arms[0][0][k] for k in ("git_sha", "manifest_sha256", "gpu", "code_hashes", "versions",
+                                                   "dtype", "sdpa", "parameters")):
+            raise ValueError("Study provenance differs from smoke")
+        summary, _ = summarize(folder, config)
         if summary != json.loads((folder / "report.json").read_text()):
             raise ValueError("Returned study report does not reproduce")
     save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})
@@ -194,7 +203,7 @@ def main():
     if args.action == "launch":
         stage = os.environ["MINIMIND_STAGE"]
         if (os.environ["GITHUB_REF"] != "refs/heads/main" or os.environ["GITHUB_RUN_ATTEMPT"] != "1"
-                or os.environ.get("MINIMIND_CONFIRM_PAID") != "true" or stage not in {"smoke", "study"}):
+                or os.environ.get("MINIMIND_CONFIRM_PAID") != "true" or stage not in {"smoke", *STUDIES}):
             raise ValueError("Expected a confirmed, first-attempt manual allocation from main")
         launch(api, owner, sha, stage, offer)
 

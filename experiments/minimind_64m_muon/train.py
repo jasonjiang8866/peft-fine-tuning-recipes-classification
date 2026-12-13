@@ -15,7 +15,8 @@ import torch
 import transformers
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
-from prepare_data import HERE, OFFICIAL_SPLITS, P, PROTOCOL_FILE, sha, verify
+from prepare_data import OFFICIAL_SPLITS, sha, verify
+from protocol import HERE, P, PROTOCOL_FILE, STUDIES, fingerprint
 
 
 def load_model(cache, seed):
@@ -67,8 +68,8 @@ def optimizers(arm, matrices, aux, rate):
             torch.optim.AdamW(aux, lr=P["aux_lr"], weight_decay=wd)]
 
 
-def lr_scale(step):
-    warmup, horizon = P["warmup_updates"], P["max_updates"]
+def lr_scale(step, config=P):
+    warmup, horizon = config["warmup_updates"], config["max_updates"]
     if step <= warmup:
         return step / warmup
     return 0.5 * (1 + math.cos(math.pi * (step - warmup) / (horizon - warmup)))
@@ -105,21 +106,21 @@ def evaluate(model, rows, micro, device):
     return value, tokens
 
 
-def profile(args):
+def profile(args, config=P):
     phase, rate = args.phase, args.matrix_lr
-    default_rate = P["aux_lr"] if args.arm == "adamw" else P["smoke_muon_lr"]
+    default_rate = config["aux_lr"] if args.arm == "adamw" else config["smoke_muon_lr"]
     if phase in {"smoke", "cpu-check"}:
         rate = default_rate
-    elif rate not in P[args.arm + "_rates"]:
+    elif rate not in config[args.arm + "_rates"]:
         raise ValueError("Use a preregistered matrix LR")
-    if phase == "screen" and args.seed != P["screen_seed"]:
+    if phase == "screen" and args.seed != config["screen_seed"]:
         raise ValueError("Wrong screen seed")
-    if phase == "reference" and (args.seed != P["reference_seed"] or args.arm != "adamw"):
+    if phase == "reference" and (args.seed != config["reference_seed"] or args.arm != "adamw"):
         raise ValueError("Calibration requires the independent AdamW reference")
-    if phase == "confirm" and args.seed not in P["confirmation_seeds"]:
+    if phase == "confirm" and args.seed not in config["confirmation_seeds"]:
         raise ValueError("Unexpected confirmation seed")
-    steps = {"cpu-check": 2, "smoke": P["smoke_updates"], "screen": P["screen_updates"],
-             "reference": P["max_updates"], "confirm": P["max_updates"]}[phase]
+    steps = {"cpu-check": 2, "smoke": config["smoke_updates"], "screen": config["screen_updates"],
+             "reference": config["max_updates"], "confirm": config["max_updates"]}[phase]
     return rate, steps
 
 
@@ -137,7 +138,8 @@ def gpu_info():
 
 
 def run(args):
-    rate, steps = profile(args)
+    config = STUDIES[args.protocol]
+    rate, steps = profile(args, config)
     cpu = args.phase == "cpu-check"
     device = "cpu" if cpu else "cuda"
     gpu = None if cpu else gpu_info()
@@ -186,7 +188,7 @@ def run(args):
         elapsed, seen_tokens = 0., 0
         for step in range(1, steps + 1):
             for group, base in zip(groups, (rate, P["aux_lr"]), strict=True):
-                group["lr"] = base * lr_scale(step)
+                group["lr"] = base * lr_scale(step, config)
             raw = train[order[(step - 1) * batch:step * batch]]
             count = int(np.count_nonzero(raw[:, 1:]))
             for j in range(0, batch, micro):
@@ -209,6 +211,9 @@ def run(args):
                 segment = time.perf_counter()
     source = subprocess.check_output(["git", "-C", str(HERE), "rev-parse", "HEAD"], text=True).strip()
     code_files = ["train.py", "prepare_data.py", "report.py", "run.py", "configs/protocol.json", "configs/splits.json"]
+    code_files.append("protocol.py")
+    if args.protocol == "extended":
+        code_files.append("configs/extended.json")
     code_hashes = {name: sha(HERE / name) for name in code_files}
     meta = dict(phase=args.phase, arm=args.arm, matrix_lr=rate, seed=args.seed, updates=steps, eval_every=every,
                 batch=batch, microbatch=micro, sequence_length=train.shape[1], data_kind=manifest["kind"],
@@ -217,7 +222,7 @@ def run(args):
                 versions=dict(python=platform.python_version(), torch=str(torch.__version__), cuda=torch.version.cuda,
                               transformers=transformers.__version__, numpy=np.__version__),
                 peak_vram_bytes=None if cpu else torch.cuda.max_memory_allocated(),
-                model_revision=P["model_revision"], manifest_sha256=sha(manifest_path), protocol_sha256=sha(PROTOCOL_FILE),
+                model_revision=P["model_revision"], manifest_sha256=sha(manifest_path), protocol_sha256=fingerprint(config),
                 initial_sha256=initial_sha, final_sha256=weights_sha(model), order_sha256=hashlib.sha256(order).hexdigest(),
                 parameters=audit, optimizer_settings=opt_settings, eval_sha256=sha(args.output / "eval.jsonl"))
     if meta["initial_sha256"] == meta["final_sha256"]:
@@ -231,6 +236,7 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--arm", choices=("adamw", "muon"), required=True)
+    parser.add_argument("--protocol", choices=STUDIES, default="study")
     parser.add_argument("--phase", choices=("cpu-check", "smoke", "screen", "reference", "confirm"), required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--matrix-lr", type=float)
