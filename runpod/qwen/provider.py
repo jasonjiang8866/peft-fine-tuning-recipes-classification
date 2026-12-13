@@ -1,4 +1,5 @@
 """Bounded RunPod API access. Account credentials never enter the Pod."""
+from http.client import IncompleteRead, RemoteDisconnected
 import json
 import math
 import os
@@ -24,9 +25,12 @@ def request(url, *, token, method="GET", body=None, limit=8_000_000):
         data=json.dumps(body).encode() if body is not None else None)
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
+            declared_size = response.headers.get("Content-Length")
             data = response.read(limit + 1)
         if len(data) > limit:
             raise RuntimeError("Response exceeds limit")
+        if declared_size is not None and len(data) != int(declared_size):
+            raise RuntimeError("Incomplete remote response")
         return json.loads(data) if data else None
     except urllib.error.HTTPError as exc:
         # Only fixed diagnostic categories leave this handler, never provider text.
@@ -39,7 +43,8 @@ def request(url, *, token, method="GET", body=None, limit=8_000_000):
             ("not supported", "unsupported"), ("minimum", "minimum"), ("maximum", "maximum"),
             ("unavailable", "unavailable"), ("not found", "not-found")) if word in raw]
         raise RuntimeError(f"Remote HTTP {exc.code}; categories={','.join(sorted(set(categories))) or 'unclassified'}") from None
-    except (urllib.error.URLError, TimeoutError):
+    except (urllib.error.URLError, TimeoutError, IncompleteRead, RemoteDisconnected,
+            ConnectionResetError, json.JSONDecodeError):
         raise RuntimeError("Remote request timeout/unavailable; outcome may be unknown") from None
 
 

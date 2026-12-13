@@ -4,7 +4,7 @@ Fine-tune a quantized language model for text classification with LoRA. The defa
 
 ## Qwen3.5-2B optimizer results
 
-**On seeds 51–54, Muon won three of four pairs at 200 steps and two of four at 180 seconds.** Each pair ran on an RTX 4090 with the same data and a frozen 8-bit backbone. The Muon arm used Muon at `0.002` for the LoRA matrices and AdamW at `0.0002` for the classifier. The baseline used AdamW at `0.0002` for both.
+**On fresh seeds 55–58, Muon led AdamW by 0.657 percentage points in validation weighted F1 at 180 seconds and by 1.492 points at 200 steps.** Each pair ran on an RTX 4090 with the same data and a frozen 8-bit backbone. The Muon arm used Muon at `0.002` for the LoRA matrices and AdamW at `0.0002` for the classifier. The baseline used AdamW at `0.0002` for both.
 
 | Training budget per optimizer | Seeds | AdamW validation weighted F1 | Muon validation weighted F1 | Muon − AdamW (pp) | Muon wins |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -12,8 +12,12 @@ Fine-tune a quantized language model for text classification with LoRA. The defa
 | 200 steps, confirmation | 45–50 | 90.856% | 91.178% | +0.322 | 5/6 |
 | 200 steps, matched seeds | 51–54 | 91.215% | 91.777% | +0.561 | 3/4 |
 | 180 seconds | 51–54 | 90.568% | 90.709% | +0.141 | 2/4 |
+| 200 steps, same trajectory | 55–58 | 90.239% | 91.731% | +1.492 | 3/4 |
+| 180 seconds, same trajectory | 55–58 | 90.027% | 90.683% | +0.657 | 3/4 |
 
-At 200 steps the six-seed advantage stayed positive after dropping any one seed, and Muon took 6.81% longer per step. At 180 seconds AdamW averaged 165 steps and Muon 153.25. Omitting seed 53 put AdamW ahead by 0.346 percentage points, so the equal-time result falls short of the same quality criterion. On the same four seeds at 200 steps, leaving one seed out gave a mean Muon advantage of +0.324 to +0.909 points. Mean step time was 910 ms for AdamW and 949 ms for Muon (+4.27%). The two budgets used separate RTX 4090 allocations. [Matched results and CPU reproduction](runpod/qwen/README.md#compare-both-training-budgets-on-seeds-5154)
+For seeds 55–58, the 180-second mean advantage remained positive when dropping any one seed (+0.203 to +1.280 points). AdamW led at both endpoints on seed 57. Muon averaged 158.25 steps in the timed budget and AdamW averaged 171. The archived predictions reproduce both endpoints. The workflow failed during weight download after training and evaluation had finished. [Per-seed results, artifacts and replay](runpod/qwen/README.md#single-trajectory-budget-comparison-on-seeds-5558)
+
+At 200 steps the six-seed advantage stayed positive after dropping any one seed, and Muon took 6.81% longer per step. On seeds 51–54 at 180 seconds AdamW averaged 165 steps and Muon 153.25. Omitting seed 53 put AdamW ahead by 0.346 percentage points, so the equal-time result falls short of the same quality criterion. On the same four seeds at 200 steps, leaving one seed out gave a mean Muon advantage of +0.324 to +0.909 points. Mean step time was 910 ms for AdamW and 949 ms for Muon (+4.27%). The two budgets used separate RTX 4090 allocations. [Matched results and CPU reproduction](runpod/qwen/README.md#compare-both-training-budgets-on-seeds-5154)
 
 [Fixed-step results and runs](runpod/qwen/README.md#2b-baseline-and-fresh-seed-confirmation) · [Equal-time results and CPU reproduction](runpod/qwen/README.md#equal-training-time-on-qwen35-2b) · [Equal-time GPU run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962)
 
