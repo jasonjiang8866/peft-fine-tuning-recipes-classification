@@ -17,7 +17,7 @@ from report import ARMS, check_protocol, paired_summary, read_run, screen_name, 
 
 REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from runpod.qwen.provider import REPOSITORY, Runpod, budget, finite, identity, request
+from runpod.qwen.provider import REPOSITORY, Runpod, budget, finite, identity, request, require_unmounted
 
 
 OUT = Path("minimind-evidence")
@@ -85,6 +85,7 @@ def cleanup(api, owner):
                     or env.get("MINIMIND_SHA") != state["sha"] or (pod_id and p["id"] != pod_id)
                     or not re.fullmatch(r"[A-Za-z0-9_-]+", p["id"])):
                 raise RuntimeError("Provider ownership check failed")
+            require_unmounted(inventory, p)
             pod_id = p["id"]
             if not issued:
                 state["pod_id"] = pod_id

@@ -29,13 +29,37 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn("minCudaVersion=12.8", api.call.call_args.args[0])
         self.assertEqual(len(api.call.call_args.args), 1)
 
+    def test_missing_or_nonempty_storage_blocks_before_adopting_pod(self):
+        owner = "minimind64m-123-1"
+        sha = "a" * 40
+        row = dict(id="x", name=owner, image=pod.IMAGE,
+                   env=dict(BENCH_OWNER=pod.REPOSITORY, BENCH_RUN=owner, MINIMIND_SHA=sha))
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(pod, "OUT", Path(tmp)),
+              patch.dict(pod.os.environ, GITHUB_SHA=sha), patch.object(pod.time, "sleep")):
+            state = dict(owner=owner, sha=sha, image=pod.IMAGE, start=1., rate=1.)
+            path = Path(tmp) / "allocation.json"
+            pod.save(path, state)
+            for fields in [{}, *[dict(mounts=m) for m in (None, False, 0, "", "[]", ["data"], {"global": []})]]:
+                api = Mock()
+                api.listing.side_effect = [[{**row, **fields}], [], []]
+                with self.subTest(fields=fields), self.assertRaisesRegex(RuntimeError, "mounts"):
+                    pod.cleanup(api, owner)
+                api.call.assert_not_called()
+                self.assertEqual(json.loads(path.read_text()), state)
+
+            api = Mock()
+            api.listing.return_value = [dict(row, mounts={}), dict(row, name="foreign", mounts=["vol"])]
+            with self.assertRaisesRegex(RuntimeError, "ownership"):
+                pod.cleanup(api, owner)
+            api.call.assert_not_called()
+
     def test_owned_teardown_and_ambiguous_create(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(pod, "OUT", Path(tmp)), \
                 patch.dict(pod.os.environ, {"GITHUB_SHA": "a" * 40}), patch.object(pod.time, "sleep"):
             owner = "minimind64m-123-1"
             api = Mock()
             state = {"owner": owner, "sha": "a" * 40, "image": pod.IMAGE, "rate": 1., "start": pod.time.time()}
-            p = dict(name=owner, image=pod.IMAGE, id="x", env={"BENCH_OWNER": pod.REPOSITORY, "BENCH_RUN": owner,
+            p = dict(name=owner, image=pod.IMAGE, id="x", mounts=[], env={"BENCH_OWNER": pod.REPOSITORY, "BENCH_RUN": owner,
                                                                "MINIMIND_SHA": "a" * 40})
             file = Path(tmp) / "allocation.json"
             file.write_text(json.dumps(state))

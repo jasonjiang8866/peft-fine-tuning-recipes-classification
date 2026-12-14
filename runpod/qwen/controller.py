@@ -13,7 +13,7 @@ from urllib.parse import quote
 from step_budget import first_crossing, verify_fixed_arm, verify_timed_arm
 from profiles import DUAL, EQUAL_TIME, MATCHED_FIXED, PROBED_SCOPES, TWO_B_SEEDS, SWEEP, profile, select_rate, stages_for, sweep_profile
 from weight_archive import accept_frame, declared_weights
-from provider import REPOSITORY, Runpod, budget, finite, identity, request
+from provider import REPOSITORY, Runpod, budget, finite, identity, request, require_unmounted
 
 OUT = Path("qwen-evidence")
 IMAGE = json.loads(Path("runpod/pod-template.json").read_text())["container_image"]
@@ -49,21 +49,25 @@ def cleanup(api):
     if not path.exists():
         return
     state = json.loads(path.read_text())
+    pod_id = state.get("pod_id")
     seen = False
     for check in range(12):
-        pods = [p for p in api.listing("/pods", "pods") if p["name"] == OWNER]
-        if not pods and (seen or state.get("pod_id") or check >= 8):
+        inventory = api.listing("/pods", "pods")
+        pods = [p for p in inventory if p["name"] == OWNER or (pod_id and p.get("id") == pod_id)]
+        if not pods and (seen or pod_id or check >= 8):
             save("cleanup.json", {"absent": True, "name": OWNER, "ended": time.time(),
                                   "estimated_gpu_usd": (time.time()-state["started"])*state["rate"]/3600})
             return
         for p in pods:
-            if (len(pods) != 1 or p.get("env", {}).get("BENCH_OWNER") != REPOSITORY
+            if (len(pods) != 1 or p["name"] != OWNER or p.get("env", {}).get("BENCH_OWNER") != REPOSITORY
                     or p["env"].get("BENCH_RUN") != OWNER or p.get("image") != IMAGE
-                    or (state.get("pod_id") and p["id"] != state["pod_id"])
+                    or (pod_id and p["id"] != pod_id)
                     or not re.fullmatch("[A-Za-z0-9_-]+", p["id"])):
                 raise RuntimeError("Pod ownership mismatch")
+            require_unmounted(inventory, p)
             if not seen:
-                api.call("/pods/" + p["id"], "DELETE")
+                pod_id = p["id"]
+                api.call("/pods/" + pod_id, "DELETE")
                 seen = True
         time.sleep(5)
     raise RuntimeError("Pod absence unverified")
