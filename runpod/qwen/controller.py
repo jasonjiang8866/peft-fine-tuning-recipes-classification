@@ -11,11 +11,13 @@ import time
 from urllib.parse import quote
 
 from step_budget import first_crossing, verify_fixed_arm, verify_timed_arm
-from profiles import DUAL, EQUAL_TIME, MATCHED_FIXED, PROBED_SCOPES, TWO_B_SEEDS, SWEEP, profile, select_rate, stages_for, sweep_profile
-from weight_archive import accept_frame, declared_weights
+from profiles import (EQUAL_TIME, MATCHED_FIXED, PROBED_SCOPES, SWEEP, TRANSFER, TWO_B_SEEDS,
+                      WEIGHT_SCOPES, profile, select_rate, stages_for, sweep_profile)
+from weight_archive import accept_frame, declared_weights, verify_downloads
 from provider import REPOSITORY, Runpod, budget, finite, identity, request, require_unmounted
 
 OUT = Path("qwen-evidence")
+WEIGHTS = Path("qwen-weights")
 IMAGE = json.loads(Path("runpod/pod-template.json").read_text())["container_image"]
 GPUS = ["NVIDIA GeForce RTX " + model for model in ("4090", "3090", "5090")]
 RATE_CAP = 2.0
@@ -50,34 +52,69 @@ def cleanup(api):
         return
     state = json.loads(path.read_text())
     pod_id = state.get("pod_id")
-    seen = False
-    for check in range(12):
-        inventory = api.listing("/pods", "pods")
-        pods = [p for p in inventory if p["name"] == OWNER or (pod_id and p.get("id") == pod_id)]
-        if not pods and (seen or pod_id or check >= 8):
-            save("cleanup.json", {"absent": True, "name": OWNER, "ended": time.time(),
-                                  "estimated_gpu_usd": (time.time()-state["started"])*state["rate"]/3600})
-            return
-        for p in pods:
-            if (len(pods) != 1 or p["name"] != OWNER or p.get("env", {}).get("BENCH_OWNER") != REPOSITORY
-                    or p["env"].get("BENCH_RUN") != OWNER or p.get("image") != IMAGE
-                    or (pod_id and p["id"] != pod_id)
-                    or not re.fullmatch("[A-Za-z0-9_-]+", p["id"])):
+    if (state.get("owner") != OWNER or state.get("image") != IMAGE
+            or state["sha"] != os.environ["GITHUB_SHA"]
+            or (pod_id is not None and not valid_id(pod_id))):
+        raise RuntimeError("Cleanup identity mismatch")
+    empty = 0
+    issued = False
+    for _ in range(16):
+        try:
+            inventory = api.listing("/pods", "pods")
+        except RuntimeError:
+            # A partial inventory interrupts the absence streak.
+            empty = 0
+            time.sleep(5)
+            continue
+        if any(not isinstance(p, dict) or not p.get("id") or not p.get("name") for p in inventory):
+            raise RuntimeError("Incomplete Pod identity in inventory")
+        pods = [p for p in inventory if p.get("name") == OWNER or (pod_id and p.get("id") == pod_id)]
+        if not pods:
+            empty += 1
+            if pod_id and empty >= 2:
+                ended = time.time()
+                save("cleanup.json", dict(absent=True, name=OWNER, pod_id=pod_id, ended=ended,
+                                          successive_absent_reads=empty, delete_requested=issued,
+                                          estimated_gpu_usd=(ended - state["started"]) * state["rate"] / 3600))
+                return
+        else:
+            empty = 0
+            p = pods[0]
+            env = p.get("env") or {}
+            if (len(pods) != 1 or p.get("name") != OWNER or p.get("image") != IMAGE
+                    or not isinstance(env, dict) or env.get("BENCH_OWNER") != REPOSITORY
+                    or env.get("BENCH_RUN") != OWNER or env.get("MUON_SOURCE_COMMIT") != state["sha"]
+                    or not valid_id(p.get("id")) or (pod_id and p["id"] != pod_id)):
                 raise RuntimeError("Pod ownership mismatch")
             require_unmounted(inventory, p)
-            if not seen:
+            if not issued:
+                # POST may have timed out after allocating. Keep the recovered
+                # identity even if DELETE also returns an ambiguous response.
                 pod_id = p["id"]
-                api.call("/pods/" + pod_id, "DELETE")
-                seen = True
+                state["pod_id"] = pod_id
+                save("allocation.json", state)
+                issued = True
+                try:
+                    api.call("/pods/" + pod_id, "DELETE")
+                except RuntimeError:
+                    print("DELETE unconfirmed. Checking inventory without repeating DELETE.", flush=True)
         time.sleep(5)
-    raise RuntimeError("Pod absence unverified")
+    raise RuntimeError("Pod identity or absence unverified. Reconcile inventory before retrying.")
+
+
+def valid_id(value):
+    return isinstance(value, str) and re.fullmatch("[A-Za-z0-9_-]+", value) is not None
 
 
 def allocation_minutes(remaining, rate, scope=None):
     if not finite(remaining, .01) or remaining > 5 or not finite(rate, .001) or rate > RATE_CAP:
         raise ValueError("Invalid experiment allowance or hourly rate")
     limit = 105
-    if scope in (EQUAL_TIME, *PROBED_SCOPES):
+    if scope == TRANSFER:
+        if remaining > 2:
+            raise ValueError("Transfer smoke allowance exceeds USD 2")
+        limit = 30 - CLEANUP_MINUTES
+    elif scope in (EQUAL_TIME, *PROBED_SCOPES):
         if remaining > 3:
             raise ValueError("Experiment allowance exceeds USD 3")
         limit = 90 - CLEANUP_MINUTES
@@ -140,6 +177,13 @@ def verify_snapshot(row, cfg, prefix, files, read):
     key = prefix + "/timed-predictions.json"
     if (key in files) != (step is not None) or ("validation" in timed) != (step is not None):
         raise ValueError("Timed evidence disagrees with target availability")
+    if cfg.get("verify_transfer"):
+        if step in (None, row["global_steps"]) or len(set(hashes.values())) != 2:
+            raise ValueError("Transfer smoke requires two distinct snapshots")
+        expected_rows = {str(step): read(key),
+                         str(row["global_steps"]): read(prefix + "/predictions.json")["validation"]}
+        if read(prefix + "/reload-predictions.json") != expected_rows:
+            raise ValueError("Reloaded predictions disagree with recorded endpoints")
     if step is not None:
         pred = read(key)
         if not math.isfinite(timed["validation"]["eval_loss"]):
@@ -182,7 +226,7 @@ def verify(result, sha, pod, scope="all"):
                 prefix = f"{stage}/{mode}-{seed}"
                 row = read(prefix + "/result.json")
                 timed = "step_budget_seconds" in cfg
-                eligible = verify_timed_arm(row, cfg) if timed else stage != "smoke"
+                eligible = verify_timed_arm(row, cfg) if timed else stage != "smoke" and scope != TRANSFER
                 if (row["mode"] != mode or row["seed"] != seed or row["status"] != "passed"
                         or any(cfg[k] != row["config"][k] for k in cfg)
                         or (not timed and row["global_steps"] != cfg["max_steps"])
@@ -192,9 +236,9 @@ def verify(result, sha, pod, scope="all"):
                         or row["integration"]["int8_linear_layers"] < 1
                         or row["timing"]["timed_steps"] != row["global_steps"] - cfg["skip_steps"]):
                     raise ValueError("Incomplete training evidence: " + prefix)
-                if scope in PROBED_SCOPES and stage == "performance":
+                if scope in (*PROBED_SCOPES, TRANSFER) and stage == "performance":
                     verify_fixed_arm(row, cfg)
-                    if scope == DUAL:
+                    if scope in WEIGHT_SCOPES:
                         verify_snapshot(row, cfg, prefix, files, read)
                 if scope == SWEEP or scope in TWO_B_SEEDS:
                     if ("test" in row) != ("test" in splits) or any(
@@ -225,7 +269,7 @@ def run(api):
     gpu, rate, regions = select(api, GPUS[:1] if scope == SWEEP or scope in TWO_B_SEEDS else GPUS)
     minutes = allocation_minutes(remaining, rate, scope)
     save("budget.json", budget(api, reserve=remaining))
-    state = dict(started=time.time(), gpu=gpu, rate=rate, regions=regions, image=IMAGE, sha=sha,
+    state = dict(started=time.time(), owner=OWNER, gpu=gpu, rate=rate, regions=regions, image=IMAGE, sha=sha,
                  scope=scope, remaining_usd=remaining, allocation_minutes=minutes)
     # Match the reference region when currently available. The speed probe applies in every region.
     requested_regions = ["EUR-IS-2"] if scope == MATCHED_FIXED and "EUR-IS-2" in regions else regions
@@ -243,7 +287,7 @@ def run(api):
     if scope in PROBED_SCOPES:
         body["env"]["QWEN_WORK_DEADLINE"] = str(state["started"] + minutes * 60)
     pod = api.call("/pods", "POST", body)["id"]
-    if not re.fullmatch("[A-Za-z0-9_-]+", pod):
+    if not valid_id(pod):
         raise ValueError("Invalid Pod identity")
     state.update(pod_id=pod)
     save("allocation.json", state)
@@ -270,12 +314,14 @@ def run(api):
         expected_weights = {}
         if "files" in result:
             save("worker.json", result)
-            if scope == DUAL:
+            if scope in WEIGHT_SCOPES:
                 if (result["commit"], result["pod"]) != (sha, pod):
                     raise ValueError("Unexpected snapshot source")
-                expected_weights = declared_weights(result["files"])
+                expected_weights = declared_weights(result["files"], scope)
+                if any(expected_weights.get(name) != digest for name, digest in stored_weights.items()):
+                    raise ValueError("Endpoint weight manifest changed during transfer")
                 if frame is not None:
-                    accept_frame(frame, expected_weights, stored_weights, Path("qwen-weights"))
+                    accept_frame(frame, expected_weights, stored_weights, WEIGHTS)
             if scope in PROBED_SCOPES:
                 check_matched_capacity(result, deadline)
             progress = [result["stage"]]
@@ -287,11 +333,14 @@ def run(api):
                 print("Qwen progress", progress, flush=True)
                 last_progress = progress
         if result["status"] == "passed":
-            if scope == DUAL and stored_weights != expected_weights:
+            if scope in WEIGHT_SCOPES and stored_weights != expected_weights:
                 print(f"Verified {len(stored_weights)}/{len(expected_weights)} endpoint weight files", flush=True)
                 time.sleep(1)
                 continue
             verify(result, sha, pod, scope)
+            if scope in WEIGHT_SCOPES:
+                verify_downloads(WEIGHTS, expected_weights)
+                save("weight-downloads.json", dict(scope=scope, sha256=expected_weights))
             return
         if result["status"] == "failed":
             raise RuntimeError("Worker failed; inspect worker.json")

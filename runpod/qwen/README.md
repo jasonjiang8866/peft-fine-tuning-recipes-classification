@@ -31,6 +31,43 @@ Runner interruption can prevent cleanup. Check inventory for the exact
 qwen35-<Actions run ID> and its ownership markers before retrying. Keep the
 worker.json, allocation.json and cleanup.json artifact together.
 
+For new allocations, cleanup checks the run name, repository, source commit,
+image, Pod ID and explicit empty mounts before deletion. If the create response
+was lost, the controller records a uniquely matched ID in `allocation.json`
+before requesting deletion. An unknown ID cannot yield a successful receipt.
+Two consecutive complete inventory reads five seconds apart must show neither
+the run name nor the ID. A reappearance or failed read resets the count.
+After an ambiguous DELETE the controller keeps checking without resending
+the request in that cleanup invocation. Verify `cleanup.json` contains the
+same ID, `absent: true` and `successive_absent_reads: 2`. A missing receipt
+requires inventory reconciliation before another allocation.
+
+## Short 2B weight transfer check
+
+The opt-in `2b-transfer-smoke` scope exercises the endpoint archive with
+one RTX 4090 on reviewed main. It caps the allowance at USD 2 including
+USD 1 for extras, with up to 25 minutes of work and 5 minutes for cleanup.
+The hourly ceiling is USD 2. A smaller allowance can shorten the window.
+The existing manual paid confirmation is required.
+
+Each optimizer runs 12 uninterrupted steps on seed 42 with 256 training
+rows and 128 validation rows. Save the full trainable LoRA and classifier
+weights at the first step reaching two seconds of synchronized training
+and again at step 12. A late or missing crossing fails this diagnostic.
+The worker reloads the final and early snapshots on the same frozen model
+and compares all validation predictions to the first evaluation of each.
+Both arms have `performance_eligible=false`. Use `2b-smoke` separately for
+checkpoint restart checks.
+
+The controller uses the same authenticated result polls as the 200-step
+dual experiment. It verifies the received bytes, then reads every downloaded
+file back from disk. Check all four digests in `weight-downloads.json`
+against the `qwen-endpoint-weights` artifact, both sets of reload predictions
+in `worker.json`, and the cleanup receipt above. Partial weight uploads
+remain useful for diagnostics. Only a complete run passes the check.
+
+## Earlier restart and throughput diagnostics
+
 The first RTX 5090 allocation completed both 12-step AdamW trajectories but
 failed the numerical restart check. The first subsequent logged loss difference
 was at step 8. See [run 44303141495](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/44303141495).
