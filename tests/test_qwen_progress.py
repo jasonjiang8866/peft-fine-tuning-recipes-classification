@@ -17,6 +17,30 @@ with patch.object(sys, "path", [str(ROOT / "runpod/qwen"), *sys.path]):
 
 
 class QwenProgressTests(unittest.TestCase):
+    def test_cleanup_requires_explicit_empty_mounts_and_current_identity(self):
+        from unittest.mock import Mock
+
+        row = dict(id="pod1", name=controller.OWNER, image=controller.IMAGE,
+                   env=dict(BENCH_OWNER=controller.REPOSITORY, BENCH_RUN=controller.OWNER))
+        cases = [{}, {"mounts": None}, {"mounts": False}, {"mounts": 0}, {"mounts": ""},
+                 {"mounts": ["data"]}, {"mounts": {"network": []}},
+                 {"mounts": [], "name": "other"}, {"mounts": {}, "env": {}}]
+        for fields in cases + [{"mounts": []}, {"mounts": {}}]:
+            with (self.subTest(fields=fields), tempfile.TemporaryDirectory() as tmp,
+                  patch.object(controller, "OUT", Path(tmp)), patch.object(controller.time, "sleep")):
+                controller.save("allocation.json", dict(pod_id="pod1", rate=1., started=1.))
+                api = Mock()
+                api.listing.side_effect = [[{**row, **fields}], []]
+                if fields in cases:
+                    with self.assertRaises(RuntimeError):
+                        controller.cleanup(api)
+                    api.call.assert_not_called()
+                    self.assertFalse((Path(tmp) / "cleanup.json").exists())
+                else:
+                    controller.cleanup(api)
+                    api.call.assert_called_once_with("/pods/pod1", "DELETE")
+                    self.assertEqual(api.listing.call_count, 2)
+
     def test_matched_smoke_probe_uses_steps_three_to_eight_and_saves_rejections(self):
         from runpod.qwen.host_speed import REFERENCE_MS
         with tempfile.TemporaryDirectory() as tmp:

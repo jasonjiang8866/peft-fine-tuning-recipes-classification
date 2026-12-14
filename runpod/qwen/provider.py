@@ -79,6 +79,14 @@ class Runpod:
             path = base + "?" + urllib.parse.urlencode({"cursor": cursor})
 
 
+def require_unmounted(inventory, pod):
+    """Cleanup has only the inventory. A different row for this ID is a conflict."""
+    if sum(row.get("id") == pod["id"] for row in inventory) != 1:
+        raise RuntimeError("Ambiguous Pod ownership")
+    if pod.get("mounts") not in ({}, []):
+        raise RuntimeError("Cannot verify absence of persistent mounts")
+
+
 def identity():
     if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY:
         raise RuntimeError("Unexpected Actions repository")
