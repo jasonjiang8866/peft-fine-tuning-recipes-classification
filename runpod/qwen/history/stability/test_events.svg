@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 286" width="560" height="286" role="img" aria-label="测试集 · 正误变化次数" font-family="Arial, Noto Sans CJK SC, sans-serif">
+<title>测试集 · 正误变化次数</title><rect width="100%" height="100%" fill="white"/>
+<text x="14" y="27" font-size="17" fill="#132d41" text-anchor="start" font-weight="700">测试集 · 正误变化次数</text>
+<text x="241" y="57" font-size="14" fill="#bd4926" text-anchor="end" font-weight="700">退化</text>
+<text x="337" y="57" font-size="14" fill="#00796e" text-anchor="start" font-weight="700">修正</text>
+<text x="533" y="57" font-size="14" fill="#132d41" text-anchor="end" font-weight="700">净增</text>
+<line x1="289" y1="68" x2="289" y2="249" stroke="#a4b6c0" stroke-width="1" stroke-linecap="round"/>
+<text x="14" y="95" font-size="15" fill="#132d41" text-anchor="start" font-weight="600">World</text>
+<rect x="228.278" y="80" width="58.7222" height="20" rx="2" fill="#bd4926" fill-opacity="0.910"/>
+<text x="221.278" y="95" font-size="14" fill="#bd4926" text-anchor="end" font-weight="600">77</text>
+<rect x="291" y="80" width="77.7879" height="20" rx="2" fill="#00796e" fill-opacity="0.910"/>
+<text x="375.788" y="95" font-size="14" fill="#00796e" text-anchor="start" font-weight="600">102</text>
+<text x="533" y="95" font-size="16" fill="#132d41" text-anchor="end" font-weight="700">+25</text>
+<text x="14" y="141" font-size="15" fill="#132d41" text-anchor="start" font-weight="600">Sports</text>
+<rect x="272.51" y="126" width="14.4899" height="20" rx="2" fill="#bd4926" fill-opacity="0.910"/>
+<text x="265.51" y="141" font-size="14" fill="#bd4926" text-anchor="end" font-weight="600">19</text>
+<rect x="291" y="126" width="15.2525" height="20" rx="2" fill="#00796e" fill-opacity="0.910"/>
+<text x="313.253" y="141" font-size="14" fill="#00796e" text-anchor="start" font-weight="600">20</text>
+<text x="533" y="141" font-size="16" fill="#132d41" text-anchor="end" font-weight="700">+1</text>
+<text x="14" y="187" font-size="15" fill="#132d41" text-anchor="start" font-weight="600">Business</text>
+<rect x="161.167" y="172" width="125.833" height="20" rx="2" fill="#bd4926" fill-opacity="0.910"/>
+<text x="154.167" y="187" font-size="14" fill="#bd4926" text-anchor="end" font-weight="600">165</text>
+<rect x="291" y="172" width="99.904" height="20" rx="2" fill="#00796e" fill-opacity="0.910"/>
+<text x="397.904" y="187" font-size="14" fill="#00796e" text-anchor="start" font-weight="600">131</text>
+<text x="533" y="187" font-size="16" fill="#132d41" text-anchor="end" font-weight="700">−34</text>
+<text x="14" y="233" font-size="15" fill="#132d41" text-anchor="start" font-weight="600">Sci/Tech</text>
+<rect x="199.298" y="218" width="87.702" height="20" rx="2" fill="#bd4926" fill-opacity="0.910"/>
+<text x="192.298" y="233" font-size="14" fill="#bd4926" text-anchor="end" font-weight="600">115</text>
+<rect x="291" y="218" width="151" height="20" rx="2" fill="#00796e" fill-opacity="0.910"/>
+<text x="449" y="233" font-size="14" fill="#00796e" text-anchor="start" font-weight="600">198</text>
+<text x="533" y="233" font-size="16" fill="#132d41" text-anchor="end" font-weight="700">+83</text>
+<text x="14" y="273" font-size="13" fill="#466074" text-anchor="start" font-weight="400">同一条样本可在不同种子下多次计入，净增为修正减退化。</text>
+</svg>

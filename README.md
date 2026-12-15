@@ -21,6 +21,8 @@ At 200 steps the six-seed advantage stayed positive after dropping any one seed,
 
 **Across all 17 fixed-step pairs (seeds 42–58), Muon gained 0.696 points on validation and 0.426 points on test.** It won 12/17 and 11/17 pairs respectively. Resampling both seed pairs and shared examples gave a 95% interval of −0.142 to +1.030 points for the test gap. These results describe the existing AG News subsets. The timed comparisons remain separate. [Replay 94,208 predictions offline and inspect class-level results](runpod/qwen/history/README.md)
 
+[Cross-seed error analysis](runpod/qwen/history/ERROR_STABILITY.md) · At 200 steps, switching optimizers changed correctness on 258 of 1,024 test examples. On 121 of them the direction reversed across seeds. Both optimizers missed 32 examples on every seed.
+
 [Fixed-step results and runs](runpod/qwen/README.md#2b-baseline-and-fresh-seed-confirmation) · [Equal-time results and CPU reproduction](runpod/qwen/README.md#equal-training-time-on-qwen35-2b) · [Equal-time GPU run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962)
 
 ## Qwen3.5-0.8B optimizer results

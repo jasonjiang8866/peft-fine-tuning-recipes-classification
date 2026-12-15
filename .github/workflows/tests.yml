@@ -79,3 +79,7 @@ jobs:
         env:
           OPENBLAS_NUM_THREADS: '2'
         run: python -m unittest discover -s tests -p test_qwen_history.py -v
+      - name: Check per-example Qwen stability, paired intervals and report
+        env:
+          OPENBLAS_NUM_THREADS: '2'
+        run: python -m unittest discover -s tests -p test_qwen_error_stability.py -v
