@@ -33,6 +33,13 @@ class has 256 rows. The test set has slightly different class counts.
 | Business | +0.802 | 251 | +0.300 |
 | Sci/Tech | +0.646 | 249 | +1.045 |
 
+## Which examples changed across seeds?
+
+Across 17 seeds the 451 corrections and 376 regressions represent 258 distinct
+test examples. Business recall fell even as its F1 rose because false positives
+fell from 665 to 587. See the [per-example analysis](ERROR_STABILITY.md)
+for error frequencies, paired uncertainty and the offline row explorer.
+
 ## Reproduce from the repository root
 
 Use Python 3.12 and NumPy (the CPU workflow pins 2.2.6). This runs offline.
