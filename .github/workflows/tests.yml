@@ -75,3 +75,7 @@ jobs:
           python -m pip check
       - name: Real Trainer and PEFT checkpoint resume, no downloads
         run: python -m unittest discover -s tests -p test_trainer_pair_cpu.py -v
+      - name: Replay archived Qwen predictions and paired intervals
+        env:
+          OPENBLAS_NUM_THREADS: '2'
+        run: python -m unittest discover -s tests -p test_qwen_history.py -v
