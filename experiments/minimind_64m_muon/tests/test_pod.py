@@ -29,6 +29,20 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn("minCudaVersion=12.8", api.call.call_args.args[0])
         self.assertEqual(len(api.call.call_args.args), 1)
 
+    def test_limit_without_current_blocks_minimind_before_allocation(self):
+        api = Mock()
+        api.listing.return_value = []
+        api.call.side_effect = [
+            {"price": {"secure": 1.0}, "dataCenters": [{"availability": "HIGH", "id": "r"}]},
+            {"balanceAmount": 100.0},
+            {"spendRate": {"limit": 0}},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "account:read"):
+            pod.preflight(api, 2.0, 45)
+        self.assertEqual([c.args[0] for c in api.call.call_args_list[1:]],
+                         ["/billing/balance", "/account/limits"])
+        self.assertTrue(all(len(c.args) == 1 and not c.kwargs for c in api.call.call_args_list))
+
     def test_missing_or_nonempty_storage_blocks_before_adopting_pod(self):
         owner = "minimind64m-123-1"
         sha = "a" * 40

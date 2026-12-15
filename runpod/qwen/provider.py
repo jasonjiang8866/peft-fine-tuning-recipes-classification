@@ -9,6 +9,11 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+if __package__:  # MiniMind imports this provider as a package.
+    from .account_budget import amount, read_account
+else:  # Qwen also runs controller.py directly.
+    from account_budget import amount, read_account
+
 API = "https://api.runpod.io/v2"
 REPOSITORY = "jasonjiang8866/peft-fine-tuning-recipes-classification"
 
@@ -100,19 +105,9 @@ def budget(api, reserve=1):
     if not finite(reserve, .01):
         raise ValueError("Invalid budget reserve")
     now = datetime.now(timezone.utc)
-    result = request("https://api.runpod.io/graphql", token=api.key, method="POST", body={
-        "query": "query SmokeBudget($start: DateTime!, $end: DateTime!) { myself { clientBalance currentSpendPerHr dailyCharges(startDate: $start, endDate: $end) { amount } } }",
-        "variables": {"start": now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat(), "end": now.isoformat()}})
-    if result.get("errors"):
-        raise RuntimeError("Budget query failed")
-    account = result.get("data", {}).get("myself") or {}
-    balance, spend, charges = account.get("clientBalance"), account.get("currentSpendPerHr"), account.get("dailyCharges")
-    if not finite(balance) or not finite(spend) or not isinstance(charges, list):
-        raise RuntimeError("Missing budget information")
-    amounts = [c.get("amount") for c in charges if isinstance(c, dict)]
-    if len(amounts) != len(charges) or not all(finite(x, -math.inf) for x in amounts):
-        raise RuntimeError("Invalid billing history")
-    if balance < reserve or sum(abs(x) for x in amounts) + spend + reserve > 500:
+    balance, spend, charged = read_account(api.call, now)
+    required = amount(reserve)
+    if balance < required or charged + spend + required > 500:
         raise RuntimeError("Insufficient experiment reserve or $500 monthly budget headroom")
     return {"reserve_usd": reserve, "monthly_budget_usd": 500, "balance_sufficient": True,
             "month_headroom_sufficient": True, "month_basis": "UTC", "checked_utc": now.isoformat(),
