@@ -23,10 +23,19 @@ and the reserve. Billing can lag. All project limits still apply.
 After review, the manual [account check](../.github/workflows/runpod-budget-check.yml)
 on `main` checks the repository secret without renting compute. Select
 `compare_legacy` while GraphQL is available to compare both APIs with the same
-key. The check prints only status and exact matches for balance, hourly rate
-and conservative monthly charges. Separate reads can straddle a billing update.
-Investigate differences before paid use. One matching snapshot cannot establish
-equivalence across all resource types.
+key. Any difference in balance, hourly rate or conservative monthly charges
+fails the comparison. Investigate differences before paid use.
+
+On a monthly mismatch, the manual check reuses the validated REST response and
+prints only boolean flags. `rest_covers_legacy` reports whether the REST budget
+charge is at least the legacy sum. Separate flags compare the REST daily sum
+and the reported aggregate with that sum. The `within_roundoff` flags use
+US$0.000000001 for diagnosis only. They never turn a difference into a pass.
+The per-day check sums absolute differences to prevent cancellation. It uses
+GraphQL `updatedAt` as a UTC date hint and skips the date breakdown when a
+timestamp is unusable. Every charge still counts in the monthly comparison.
+Separate reads can straddle a billing update. A matching snapshot cannot
+establish equivalence across all resource types.
 
 ## Fastest path: existing RunPod GPU Pod
 
