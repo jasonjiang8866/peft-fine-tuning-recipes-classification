@@ -9,16 +9,22 @@ QWEN_TEXT_MODELS = {"Qwen/Qwen3.5-0.8B", TWO_B}
 EQUAL_TIME = "2b-equal-time-180s"
 MATCHED_FIXED = "2b-matched-200-steps"
 DUAL = "2b-dual-180s-200-steps"
+TRANSFER = "2b-transfer-smoke"
+WEIGHT_SCOPES = (DUAL, TRANSFER)
 PROBED_SCOPES = (MATCHED_FIXED, DUAL)
 BUDGET_SEEDS = (51, 52, 53, 54)
 CONFIRMATION_SEEDS = {"2b-seeds-45-47": [45, 46, 47], "2b-seeds-48-50": [48, 49, 50]}
 TWO_B_SEEDS = {"2b-smoke": [42], "2b-seed-42": [42], "2b-seed-43": [43],
                "2b-seed-44": [44], "2b-all": [42, 43, 44], **CONFIRMATION_SEEDS,
                EQUAL_TIME: list(BUDGET_SEEDS), MATCHED_FIXED: list(BUDGET_SEEDS),
-               DUAL: [55, 56, 57, 58]}
+               DUAL: [55, 56, 57, 58], TRANSFER: [42]}
 
 
 def stages_for(scope):
+    if scope == TRANSFER:
+        # Only the uninterrupted snapshot path. The separate resume check
+        # uses a checkpoint and cannot exercise a timed capture.
+        return ("performance",)
     if scope == "2b-smoke":
         return ("smoke",)
     if scope == SWEEP:
@@ -27,6 +33,11 @@ def stages_for(scope):
 
 
 def profile(stage, scope):
+    if scope == TRANSFER:
+        if stage != "performance":
+            raise ValueError("Transfer smoke requires the snapshot stage")
+        return dict(profile("smoke", "2b-smoke"), seeds=TWO_B_SEEDS[scope], checkpoint_step=0,
+                    skip_steps=0, save_predictions=True, snapshot_seconds=2, verify_transfer=True)
     if scope in TWO_B_SEEDS:
         cfg = profile(stage, "all")
         cfg.update(model=TWO_B, model_revision="15852e8c16360a2fea060d615a32b45270f8a8fc",

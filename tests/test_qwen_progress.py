@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from runpod import validate
 from runpod.validate import ROOT, write_json
@@ -16,30 +16,98 @@ with patch.object(sys, "path", [str(ROOT / "runpod/qwen"), *sys.path]):
     from profiles import EQUAL_TIME, MATCHED_FIXED, SCREEN_RATES, profile, select_rate, sweep_profile
 
 
-class QwenProgressTests(unittest.TestCase):
-    def test_cleanup_requires_explicit_empty_mounts_and_current_identity(self):
-        from unittest.mock import Mock
+class CleanupTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.enterContext(patch.object(controller, "OUT", self.folder))
+        self.enterContext(patch.object(controller.time, "sleep"))
+        sha = "a" * 40
+        self.enterContext(patch.dict(os.environ, GITHUB_SHA=sha))
+        self.row = dict(id="pod1", name=controller.OWNER, image=controller.IMAGE, mounts=[],
+                        env=dict(BENCH_OWNER=controller.REPOSITORY, BENCH_RUN=controller.OWNER,
+                                 MUON_SOURCE_COMMIT=sha))
+        self.state = dict(owner=controller.OWNER, image=controller.IMAGE, sha=sha,
+                          pod_id="pod1", rate=1., started=1.)
+        controller.save("allocation.json", self.state)
+        self.receipt = self.folder / "cleanup.json"
+        self.api = Mock()
 
-        row = dict(id="pod1", name=controller.OWNER, image=controller.IMAGE,
-                   env=dict(BENCH_OWNER=controller.REPOSITORY, BENCH_RUN=controller.OWNER))
+    def test_cleanup_requires_explicit_empty_mounts_and_current_identity(self):
+        row = self.row.copy()
+        del row["mounts"]
         cases = [{}, {"mounts": None}, {"mounts": False}, {"mounts": 0}, {"mounts": ""},
                  {"mounts": ["data"]}, {"mounts": {"network": []}},
-                 {"mounts": [], "name": "other"}, {"mounts": {}, "env": {}}]
-        for fields in cases + [{"mounts": []}, {"mounts": {}}]:
-            with (self.subTest(fields=fields), tempfile.TemporaryDirectory() as tmp,
-                  patch.object(controller, "OUT", Path(tmp)), patch.object(controller.time, "sleep")):
-                controller.save("allocation.json", dict(pod_id="pod1", rate=1., started=1.))
+                 {"mounts": [], "name": "other"}, {"mounts": {}, "env": {}},
+                 {"mounts": [], "id": "different"}, {"mounts": [], "image": "different"},
+                 {"mounts": [], "env": dict(row["env"], MUON_SOURCE_COMMIT="b" * 40)}]
+        inventories = [[{**row, **fields}] for fields in cases]
+        inventories += [[self.row, dict(self.row, name="other")], [self.row, dict(self.row, id="other")],
+                        [{}], [{"id": "pod1"}], [{"name": controller.OWNER}]]
+        for inventory in inventories:
+            with self.subTest(inventory=inventory):
                 api = Mock()
-                api.listing.side_effect = [[{**row, **fields}], []]
-                if fields in cases:
-                    with self.assertRaises(RuntimeError):
-                        controller.cleanup(api)
-                    api.call.assert_not_called()
-                    self.assertFalse((Path(tmp) / "cleanup.json").exists())
-                else:
+                api.listing.return_value = inventory
+                with self.assertRaises(RuntimeError):
                     controller.cleanup(api)
-                    api.call.assert_called_once_with("/pods/pod1", "DELETE")
-                    self.assertEqual(api.listing.call_count, 2)
+                api.call.assert_not_called()
+                self.assertFalse(self.receipt.exists())
+
+    def test_transient_empty_reads_and_reappearance_do_not_end_cleanup(self):
+        self.api.listing.side_effect = [[], [self.row], [], [self.row], [], RuntimeError("partial"), [], []]
+        controller.cleanup(self.api)
+        self.api.call.assert_called_once_with("/pods/pod1", "DELETE")
+        self.assertEqual(self.api.listing.call_count, 8)
+        receipt = json.loads(self.receipt.read_text())
+        self.assertTrue(receipt["absent"] and receipt["delete_requested"])
+        self.assertEqual((receipt["pod_id"], receipt["successive_absent_reads"]), ("pod1", 2))
+
+    def test_already_absent_known_pod(self):
+        self.api.listing.return_value = []
+        controller.cleanup(self.api)
+        self.assertEqual(self.api.listing.call_count, 2)
+        self.api.call.assert_not_called()
+        self.assertFalse(json.loads(self.receipt.read_text())["delete_requested"])
+
+    def test_ambiguous_create_and_delete_persist_identity_before_request(self):
+        del self.state["pod_id"]
+        controller.save("allocation.json", self.state)
+        self.api.listing.side_effect = [[], [], [dict(self.row, mounts={})], [self.row], [], []]
+
+        def lost_delete(*args):
+            saved = json.loads((self.folder / "allocation.json").read_text())
+            self.assertEqual(saved["pod_id"], "pod1")
+            raise RuntimeError("response lost")
+
+        self.api.call.side_effect = lost_delete
+        controller.cleanup(self.api)
+        self.api.call.assert_called_once_with("/pods/pod1", "DELETE")
+        self.assertEqual(self.api.listing.call_count, 6)
+        self.assertEqual(json.loads(self.receipt.read_text())["pod_id"], "pod1")
+
+    def test_empty_inventory_cannot_resolve_unknown_create(self):
+        del self.state["pod_id"]
+        controller.save("allocation.json", self.state)
+        self.api.listing.return_value = []
+        with self.assertRaisesRegex(RuntimeError, "unverified"):
+            controller.cleanup(self.api)
+        self.api.call.assert_not_called()
+        self.assertFalse(self.receipt.exists())
+
+    def test_persistent_pod_or_stale_allocation_cannot_pass(self):
+        self.api.listing.return_value = [self.row]
+        with self.assertRaisesRegex(RuntimeError, "unverified"):
+            controller.cleanup(self.api)
+        self.api.call.assert_called_once_with("/pods/pod1", "DELETE")
+        for changes in (dict(owner="other"), dict(sha="b"*40), dict(image="other"), dict(pod_id="../bad")):
+            controller.save("allocation.json", {**self.state, **changes})
+            with self.assertRaisesRegex(RuntimeError, "identity"):
+                controller.cleanup(Mock())
+        self.assertFalse(self.receipt.exists())
+
+
+class QwenProgressTests(unittest.TestCase):
 
     def test_matched_smoke_probe_uses_steps_three_to_eight_and_saves_rejections(self):
         from runpod.qwen.host_speed import REFERENCE_MS

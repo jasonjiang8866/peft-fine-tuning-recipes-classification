@@ -5,7 +5,7 @@ on:
       scope:
         type: choice
         description: Benchmark scope and model size (unprefixed scopes use 0.8B)
-        options: [seed-42, seeds-43-44, all, lr-sweep, 2b-smoke, 2b-seed-42, 2b-seed-43, 2b-seed-44, 2b-all, 2b-seeds-45-47, 2b-seeds-48-50, 2b-equal-time-180s, 2b-matched-200-steps, 2b-dual-180s-200-steps]
+        options: [seed-42, seeds-43-44, all, lr-sweep, 2b-smoke, 2b-transfer-smoke, 2b-seed-42, 2b-seed-43, 2b-seed-44, 2b-all, 2b-seeds-45-47, 2b-seeds-48-50, 2b-equal-time-180s, 2b-matched-200-steps, 2b-dual-180s-200-steps]
         default: seed-42
       remaining_usd:
         type: string
@@ -36,7 +36,7 @@ jobs:
           docker pull "$image"
           docker run --rm -v "$PWD/runpod/qwen:/qwen:ro" "$image" /opt/venv/bin/python -m pip install --dry-run -r /qwen/requirements.txt
       - name: Compare optimizers on one Pod
-        timeout-minutes: 109
+        timeout-minutes: ${{ inputs.scope == '2b-transfer-smoke' && 25 || 109 }}
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           QWEN_SCOPE: ${{ inputs.scope }}
@@ -55,7 +55,7 @@ jobs:
           path: qwen-evidence/
           retention-days: 30
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always() && inputs.scope == '2b-dual-180s-200-steps' && hashFiles('qwen-weights/**/*.safetensors') != ''
+        if: always() && (inputs.scope == '2b-dual-180s-200-steps' || inputs.scope == '2b-transfer-smoke') && hashFiles('qwen-weights/**/*.safetensors') != ''
         with:
           name: qwen-endpoint-weights
           path: qwen-weights/**/*.safetensors

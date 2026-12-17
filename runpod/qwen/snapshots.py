@@ -28,3 +28,17 @@ def restore_trainables(model, path, expected_sha256):
             if param.shape != saved.shape or param.dtype != saved.dtype:
                 raise ValueError(f"Snapshot parameter differs: {name}")
             param.copy_(saved)
+
+
+def check_reloads(model, directory, digests, reference, predict):
+    """Swap back to final weights, then to the timed weights, and compare every row."""
+    if len(digests) != 2 or set(reference) != set(digests) or len(set(digests.values())) != 2:
+        raise ValueError("Transfer smoke requires two distinct snapshots")
+    reloaded = {}
+    for step in sorted(digests, reverse=True):
+        restore_trainables(model, directory / f"step-{step}.safetensors", digests[step])
+        rows = predict()
+        if rows != reference[step]:
+            raise ValueError(f"Reloaded predictions disagree at step {step}")
+        reloaded[str(step)] = rows
+    return reloaded
