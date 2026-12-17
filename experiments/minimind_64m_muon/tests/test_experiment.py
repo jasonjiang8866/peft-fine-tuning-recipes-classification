@@ -100,6 +100,27 @@ class ModelTests(unittest.TestCase):
         with torch.no_grad():
             shared.copy_(initial)
 
+    def test_dense115m_model_and_optimizer_coverage(self):
+        from protocol import STUDIES
+        config = STUDIES["dense115m"]
+        model = self.train.load_model(self.cache, 42, config)
+        self.assertEqual(len(model.model.layers), 15)
+        self.assertFalse(model.config.use_moe)
+        self.assertIs(model.model.embed_tokens.weight, model.lm_head.weight)
+        matrices, aux, audit = self.train.partition(model, config)
+        self.assertEqual(len(matrices), 105)
+        self.assertEqual(sum(t.numel() for t in matrices), 110_592_000)
+        self.assertEqual(sum(t.numel() for t in aux), 4_941_888)
+        self.assertEqual(sum(p["elements"] for p in audit), 115_533_888)
+        for arm, rate in (("adamw", .000125), ("muon", .01)):
+            opts = self.train.optimizers(arm, matrices, aux, rate)
+            parameter_ids = [id(t) for opt in opts for g in opt.param_groups for t in g["params"]]
+            self.assertCountEqual(parameter_ids, [id(t) for t in model.parameters()])
+            self.assertIsInstance(opts[-1], self.torch.optim.AdamW)
+            self.assertIsInstance(opts[0], self.torch.optim.Muon if arm == "muon" else self.torch.optim.AdamW)
+        with self.assertRaisesRegex(ValueError, "dense protocol"):
+            self.train.partition(model)  # An eight-layer claim must fail even for valid weights.
+
     def test_partial_batch_matches_summed_masked_cross_entropy(self):
         torch = self.torch
         rows = self.np.array([[1, 3, 2, 0], [1, 2, 0, 0], [1, 4, 5, 2]], dtype="<u2")

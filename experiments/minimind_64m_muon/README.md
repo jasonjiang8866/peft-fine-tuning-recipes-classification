@@ -1,8 +1,12 @@
-# MiniMind-3 64M · time to the same validation loss
+# MiniMind-3 Dense · time to the same validation loss
 
 Compare AdamW and native PyTorch Muon on the same randomly initialized, fully trainable MiniMind-3 Dense model. Each seed pair shares its initial weights, tokenized data, sample order and GPU. Muon handles 56 attention/MLP matrices. AdamW handles RMSNorm and the tied input/output weight in both arms. The expected unique parameter count is 63,912,192. [Experiment protocol](PLAN.md)
 
-The [first 4090 study and follow-up design](EXTENDED.md) cover the original 800-update comparison and a separately selected 1,600-update study with four new seed pairs. Both use the same prepared data.
+The [two 4090 studies and their results](EXTENDED.md) cover the original 800-update comparison and a separately selected 1,600-update study with four new seed pairs. Both use the same prepared data.
+
+The [15-layer 115M study](DENSE115M.md) reuses this harness and the same token cache.
+It changes depth from 8 to 15, repeats the LR selection, and uses an independent
+115M reference to set its primary target. The existing 64M commands keep their defaults.
 
 ## Reproduce
 
@@ -36,4 +40,4 @@ Preparation accepts an existing official corpus via `--jsonl PATH` and a local c
 
 ## RunPod
 
-The manual **MiniMind 64M optimizer experiment** workflow takes `stage` (`smoke`, `study` or `extended`), `total_usd`, `total_minutes` and `confirm_paid`. With confirmation off it reads the current secure RTX 4090 quote, eligible regions and budget headroom. A confirmed invocation runs one allocation from the reviewed default branch. The controller reserves USD 1 for extras and five minutes for cleanup, checks the allocated rate, and downloads checksummed results before deleting the owned Pod and reading the inventory twice. Actual billing depends on elapsed time through deletion. A provider timeout with unresolved Pod identity requires reconciliation before another create. The evidence artifact includes the quote, allocated region, measured duration, cleanup receipt and the paired results when available.
+The manual **MiniMind Dense optimizer experiment** workflow takes `stage` (64M uses `smoke`, `study` or `extended`, 115M uses `smoke-115m` or `dense115m`), `total_usd`, `total_minutes` and `confirm_paid`. With confirmation off it reads the current secure RTX 4090 quote, eligible regions and budget headroom. A confirmed invocation runs one allocation from the reviewed default branch. The controller reserves USD 1 for extras and five minutes for cleanup, checks the allocated rate, and downloads checksummed results before deleting the owned Pod and reading the inventory twice. Actual billing depends on elapsed time through deletion. A provider timeout with unresolved Pod identity requires reconciliation before another create. The evidence artifact includes the quote, allocated region, measured duration, cleanup receipt and the paired results when available.

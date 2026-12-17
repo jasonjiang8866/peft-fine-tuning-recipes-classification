@@ -16,20 +16,21 @@ import transformers
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from prepare_data import OFFICIAL_SPLITS, sha, verify
-from protocol import HERE, P, PROTOCOL_FILE, STUDIES, fingerprint
+from protocol import HERE, P, PROTOCOL_FILE, STUDIES, check_parameters, fingerprint
 
 
-def load_model(cache, seed):
+def load_model(cache, seed, config=P):
     source = cache / "model/model_minimind.py"
     verify(source, P["model_files"][source.name])
     spec = importlib.util.spec_from_file_location("pinned_minimind", source)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     torch.manual_seed(seed)
-    return module.MiniMindForCausalLM(module.MiniMindConfig())
+    model_config = module.MiniMindConfig(num_hidden_layers=config.get("num_hidden_layers", 8), use_moe=False)
+    return module.MiniMindForCausalLM(model_config)
 
 
-def partition(model):
+def partition(model, config=P):
     if model.model.embed_tokens.weight is not model.lm_head.weight:
         raise ValueError("The pinned model requires a tied embedding and head")
     matrices = []
@@ -40,13 +41,13 @@ def partition(model):
     ids = {id(p) for p in matrices}
     named = list(model.named_parameters())
     aux = [p for _, p in named if id(p) not in ids]
-    counts = [sum(p.numel() for p in group) for group in (matrices, aux)]
-    if (len(ids) != len(matrices) or len(ids) != 56 or counts != [58982400, 4929792]
+    if (len(ids) != len(matrices)
             or any(not p.requires_grad for _, p in named) or any(p.ndim != 2 for p in matrices)
             or ids | {id(p) for p in aux} != {id(p) for _, p in named}):
         raise ValueError("Unexpected trainable parameter partition")
     audit = [{"name": name, "shape": list(p.shape), "elements": p.numel(),
               "group": "matrix" if id(p) in ids else "aux"} for name, p in named]
+    check_parameters(audit, config)
     return matrices, aux, audit
 
 
@@ -166,10 +167,10 @@ def run(args):
     if len(train) < steps * batch or batch % micro:
         raise ValueError("Incompatible batch size or insufficient unique training documents")
     order = np.random.default_rng(args.seed).permutation(len(train))[:steps * batch].astype("<i8")
-    model = load_model(args.cache, args.seed)
+    model = load_model(args.cache, args.seed, config)
     initial_sha = weights_sha(model)
     model.to(device)
-    matrices, aux, audit = partition(model)
+    matrices, aux, audit = partition(model, config)
     args.output.mkdir(parents=True, exist_ok=False)
     backend = SDPBackend.MATH if cpu else SDPBackend.FLASH_ATTENTION
     with sdpa_kernel(backend), (args.output / "eval.jsonl").open("x", buffering=1) as trace:
@@ -212,8 +213,10 @@ def run(args):
     source = subprocess.check_output(["git", "-C", str(HERE), "rev-parse", "HEAD"], text=True).strip()
     code_files = ["train.py", "prepare_data.py", "report.py", "run.py", "configs/protocol.json", "configs/splits.json"]
     code_files.append("protocol.py")
-    if args.protocol == "extended":
+    if args.protocol in ("extended", "dense115m"):
         code_files.append("configs/extended.json")
+    if args.protocol == "dense115m":
+        code_files.append("configs/dense115m.json")
     code_hashes = {name: sha(HERE / name) for name in code_files}
     meta = dict(phase=args.phase, arm=args.arm, matrix_lr=rate, seed=args.seed, updates=steps, eval_every=every,
                 batch=batch, microbatch=micro, sequence_length=train.shape[1], data_kind=manifest["kind"],

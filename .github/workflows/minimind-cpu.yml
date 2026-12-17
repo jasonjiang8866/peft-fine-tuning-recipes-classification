@@ -30,6 +30,12 @@ jobs:
       - run: python prepare_data.py --fixture --output "$RUNNER_TEMP/mm-fixture"
       - run: MINIMIND_TEST_CACHE="$RUNNER_TEMP/mm-fixture" python -m unittest discover -s tests -v
       - run: python run.py --stage cpu-check --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-pair"
+      - name: Exercise the 15-layer model with both optimizers
+        run: python run.py --stage cpu-check-115m --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-115m-pair"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: minimind-115m-cpu-pair
+          path: ${{ runner.temp }}/mm-115m-pair/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: minimind-cpu-pair
