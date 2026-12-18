@@ -62,6 +62,14 @@ Muon led by 0.59 percentage points in mean accuracy on the previously used 1,024
 
 </details>
 
+## MiniMind-3 Dense pretraining
+
+On one RTX 4090, the 64M model reached a fixed validation cross-entropy of
+4.264990 nats/token in 540–560 updates with Muon on the projection matrices
+and 1,000–1,060 updates with AdamW. The median paired training time saving
+was **46.84% across four seeds**. Both arms used AdamW for the tied embedding
+and normalization weights. [Study design, measurements and limitations](experiments/minimind_64m_muon/EXTENDED.md#extended-64m-result) · [15-layer 115M experiment](experiments/minimind_64m_muon/DENSE115M.md)
+
 ## Features
 
 - **Efficient Fine-tuning**: Uses LoRA (Low-Rank Adaptation) for parameter-efficient fine-tuning

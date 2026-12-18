@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pod
 import report
 import run
-from protocol import HERE, P, STUDIES, fingerprint
+from protocol import HERE, P, STUDIES, expected_parameters, fingerprint
 
 
 def write_run(path, phase, arm, rate, seed, slope=0.01, p=P, manifest_hash="dataset"):
@@ -35,7 +35,8 @@ def write_run(path, phase, arm, rate, seed, slope=0.01, p=P, manifest_hash="data
                 versions={}, git_sha="fixture", code_hashes={}, manifest_sha256=manifest_hash, protocol_sha256=fingerprint(p),
                 initial_sha256=f"weights-{seed}", order_sha256=f"order-{seed}", model_revision=p["model_revision"],
                 split="tune" if phase == "screen" else "eval", batch=16, microbatch=4, sequence_length=512,
-                parameters=[], val_documents=512, valid_training_tokens=rows[-1]["train_tokens"],
+                parameters=list(expected_parameters(p).values()), val_documents=512,
+                valid_training_tokens=rows[-1]["train_tokens"],
                 peak_vram_bytes=1000, eval_sha256=hashlib.sha256(raw).hexdigest())
     (path / "run.json").write_text(json.dumps(meta))
 
@@ -113,12 +114,27 @@ class ExtendedTests(unittest.TestCase):
         self.assertLess(min(p["adamw_rates"]), min(P["adamw_rates"]))
         self.assertGreater(max(p["muon_rates"]), max(P["muon_rates"]))
 
+    def test_dense115m_only_changes_depth_and_historical_target(self):
+        p = STUDIES["dense115m"]
+        self.assertEqual(p, STUDIES["extended"] | {"num_hidden_layers": 15, "prior_target": 4.264989807875573})
+        self.assertEqual(fingerprint(STUDIES["extended"]),
+                         "592f886859ebac85250a7d3b1d4085757e4faeced7d76936d87bcfbbf8287309")
+        self.assertEqual(fingerprint(p), "b15b56a0a8911b7237f6a1b52a928e1f7800a5ae3dc26b4306587a56c2f8e7ac")
+        self.assertEqual(pod.GPU_STAGES["smoke-115m"], "dense115m")
+        self.assertEqual(run.CPU_STAGES["cpu-check-115m"], "dense115m")
+        self.assertNotIn("cpu-check-115m", pod.GPU_STAGES)
+
     def test_full_plan_freeze_transfer_and_censoring(self):
+        for stage in ("extended", "dense115m"):
+            with self.subTest(stage=stage):
+                self.exercise_study(stage)
+
+    def exercise_study(self, stage):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         dest = Path(tmp.name)
         root = dest / "out"
-        p = STUDIES["extended"]
+        p = STUDIES[stage]
         manifest = dict(kind="official", dataset_revision=P["dataset_revision"], dataset_sha256=P["dataset_sha256"],
                         sequence_length=P["sequence_length"], model_revision=P["model_revision"],
                         protocol_sha256=fingerprint(P), splits=json.loads((HERE / "configs/splits.json").read_text()))
@@ -129,7 +145,7 @@ class ExtendedTests(unittest.TestCase):
         def fake_train(cmd, check):
             self.assertTrue(check)
             params = dict(zip(cmd[2::2], cmd[3::2], strict=True))
-            self.assertEqual(params["--protocol"], "extended")
+            self.assertEqual(params["--protocol"], stage)
             phase, arm = params["--phase"], params["--arm"]
             seed = int(params["--seed"])
             order.append((phase, arm, seed))
@@ -140,7 +156,7 @@ class ExtendedTests(unittest.TestCase):
 
         with patch.object(run, "subprocess") as child:
             child.run.side_effect = fake_train
-            self.assertEqual(run.run_stage("extended", dest, root), {"decision": "scale_up"})
+            self.assertEqual(run.run_stage(stage, dest, root), {"decision": "scale_up"})
         self.assertEqual(len(order), 21)
         self.assertEqual(order[:2], [("smoke", "adamw", 42), ("smoke", "muon", 42)])
         self.assertEqual(order[12], ("reference", "adamw", 29))
@@ -154,12 +170,43 @@ class ExtendedTests(unittest.TestCase):
                 files[str(file.relative_to(root))] = dict(data=base64.b64encode(data).decode(),
                                                          sha256=hashlib.sha256(data).hexdigest())
         self.assertEqual(len(files), 48)
+        self.assertEqual(sum(len(path.read_bytes().splitlines()) for path in root.rglob("eval.jsonl")), 943)
+        self.assertEqual(sum(json.loads(path.read_text())["updates"] for path in root.rglob("run.json")), 18_440)
+        self.assertLess(sum((root / name).stat().st_size for name in files), 4_000_000)
+        self.assertLess(len(json.dumps(files)), 8_000_000)
+        if stage == "dense115m":
+            smoke_files = {k: v for k, v in files.items()
+                           if k.startswith("smoke/") or k in ("manifest.json", "pair.json")}
+            with patch.object(pod, "OUT", dest / "standalone"):
+                pod.OUT.mkdir()
+                pod.receive({"files": smoke_files}, "smoke-115m", "fixture")
+            with patch.object(pod, "OUT", dest / "wrong-stage"):
+                pod.OUT.mkdir()
+                with self.assertRaisesRegex(ValueError, "dense protocol"):
+                    pod.receive({"files": files}, "extended", "fixture")
         with patch.object(pod, "OUT", dest):
-            pod.receive({"files": files}, "extended", "fixture")
+            pod.receive({"files": files}, stage, "fixture")
         self.assertEqual(len(json.loads((dest / "checksums.json").read_text())), 48)
         result = json.loads((root / "report.json").read_text())
         self.assertEqual(len((root / "paired.csv").read_text().splitlines()), 9)
         self.assertEqual(result["primary_loss"], 6.0)
+        self.assertEqual(result["target_comparisons"]["prior_study"]["loss"], p["prior_target"])
+        if stage == "dense115m":
+            # Even two mutually consistent traces cannot claim another depth.
+            for arm in report.ARMS:
+                path = root / f"confirm/{arm}-789/run.json"
+                meta = json.loads(path.read_text())
+                meta["parameters"] = list(expected_parameters(P).values())
+                path.write_text(json.dumps(meta))
+            with self.assertRaisesRegex(ValueError, "dense protocol"):
+                report.summarize(root, p)
+            for arm in report.ARMS:
+                write_run(root / f"confirm/{arm}-789", "confirm", arm, min(p[arm + "_rates"]), 789, .004, p, digest)
+            for seed in p["confirmation_seeds"]:
+                write_run(root / f"confirm/muon-{seed}", "confirm", "muon", min(p["muon_rates"]), seed, .0026, p, digest)
+            self.assertEqual(report.summarize(root, p)[0]["decision"], "stop_at_115m")
+            for seed in p["confirmation_seeds"]:
+                write_run(root / f"confirm/muon-{seed}", "confirm", "muon", min(p["muon_rates"]), seed, .004, p, digest)
         self.assertEqual(result["boundary_winners"], ["adamw", "muon"])
         self.assertAlmostEqual(result["target_comparisons"]["prior_study"]["wall_saving_pct"], 28)
         self.assertEqual(result["target_comparisons"]["1400"]["reached"], {"adamw": 4, "muon": 4})

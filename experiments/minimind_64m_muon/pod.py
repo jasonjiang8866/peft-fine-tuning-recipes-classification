@@ -12,7 +12,7 @@ import sys
 import time
 from urllib.parse import quote
 
-from protocol import HERE, P, STUDIES, fingerprint
+from protocol import GPU_STAGES, HERE, P, STUDIES, fingerprint
 from report import ARMS, check_protocol, paired_summary, read_run, screen_name, summarize
 
 REPO_ROOT = HERE.parents[1]
@@ -97,7 +97,7 @@ def cleanup(api, owner):
 
 
 def receive(result, stage, sha):
-    config = P if stage == "smoke" else STUDIES[stage]
+    config = STUDIES[GPU_STAGES[stage]]
     folder = OUT / "results"
     folder.mkdir()
     files = result["files"]
@@ -168,6 +168,7 @@ def launch(api, owner, sha, stage, offer):
     state.update(rate=confirmed_rate, region=detail["dataCenterId"], max_work_s=seconds)
     save(OUT / "allocation.json", state)
     deadline = state["start"] + seconds
+    progress = None
     while time.time() + 30 < deadline:
         try:
             response = request(f"https://{pod_id}-8888.proxy.runpod.net/result", token=token)
@@ -176,13 +177,21 @@ def launch(api, owner, sha, stage, offer):
             continue
         if response["commit"] != sha or response["pod"] != pod_id:
             raise ValueError("Worker identity mismatch")
+        # Show only known phase labels and counters. Hold back all CE values until acceptance.
+        phase = response.get("stage")
+        if response["status"] == "running" and phase in ("dependencies", "prepare", stage):
+            count = response.get("completed", 0)
+            if type(count) is int and count >= 0 and (phase, count) != progress:
+                progress = (phase, count)
+                print(f"MiniMind {phase} | {count} completed trajectories", flush=True)
         if response["status"] == "passed":
             if response["stage"] != stage:
                 raise ValueError("Unexpected worker stage")
             receive(response, stage, sha)
             return
         if response["status"] == "failed":
-            raise RuntimeError(f"Worker failed in {response.get('stage')}")
+            failed = phase if phase in ("dependencies", "prepare", stage) else "unknown phase"
+            raise RuntimeError(f"Worker failed in {failed}")
         time.sleep(6)
     raise TimeoutError("Work window expired; begin cleanup")
 
@@ -191,7 +200,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("preflight", "launch", "cleanup"))
     args = parser.parse_args()
-    owner = "minimind64m-" + identity()
+    stage = os.environ["MINIMIND_STAGE"]
+    if stage not in GPU_STAGES:
+        raise ValueError("Unknown MiniMind GPU stage")
+    model = "115m" if GPU_STAGES[stage] == "dense115m" else "64m"
+    owner = f"minimind{model}-" + identity()
     sha = os.environ["GITHUB_SHA"]
     if not re.fullmatch("[a-f0-9]{40}", sha):
         raise ValueError("Invalid source revision")
@@ -202,9 +215,8 @@ def main():
     offer = preflight(api, float(os.environ["MINIMIND_USD"]), int(os.environ["MINIMIND_MINUTES"]))
     save(OUT / "preflight.json", offer)
     if args.action == "launch":
-        stage = os.environ["MINIMIND_STAGE"]
         if (os.environ["GITHUB_REF"] != "refs/heads/main" or os.environ["GITHUB_RUN_ATTEMPT"] != "1"
-                or os.environ.get("MINIMIND_CONFIRM_PAID") != "true" or stage not in {"smoke", *STUDIES}):
+                or os.environ.get("MINIMIND_CONFIRM_PAID") != "true"):
             raise ValueError("Expected a confirmed, first-attempt manual allocation from main")
         launch(api, owner, sha, stage, offer)
 

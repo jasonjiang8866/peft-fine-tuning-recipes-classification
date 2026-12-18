@@ -1,11 +1,11 @@
-name: MiniMind 64M optimizer experiment
+name: MiniMind Dense optimizer experiment
 on:
   workflow_dispatch:
     inputs:
       stage:
         description: Experiment on one RTX 4090
         type: choice
-        options: [smoke, study, extended]
+        options: [smoke, study, extended, smoke-115m, dense115m]
         default: smoke
       total_usd:
         description: Total allowance including transient storage and cleanup
@@ -64,6 +64,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: minimind-64m-evidence
+          name: ${{ endsWith(inputs.stage, '115m') && 'minimind-115m-evidence' || 'minimind-64m-evidence' }}
           path: minimind-evidence/
           retention-days: 30

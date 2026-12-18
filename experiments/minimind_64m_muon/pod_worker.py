@@ -56,7 +56,10 @@ class Results(BaseHTTPRequestHandler):
         if self.path != "/result":
             self.send_error(404)
             return
-        payload = json.dumps(dict(**RESULT, commit=os.environ["MINIMIND_SHA"], pod=os.environ["RUNPOD_POD_ID"])).encode()
+        receipt = dict(RESULT, commit=os.environ["MINIMIND_SHA"], pod=os.environ["RUNPOD_POD_ID"])
+        if receipt["status"] == "running" and receipt["stage"] == os.environ["MINIMIND_STAGE"]:
+            receipt["completed"] = sum(1 for _ in (ROOT / "results").rglob("run.json"))
+        payload = json.dumps(receipt).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))

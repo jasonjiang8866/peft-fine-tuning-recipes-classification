@@ -5,12 +5,12 @@ from pathlib import Path
 import subprocess
 import sys
 
-from protocol import HERE, STUDIES
-from report import ARMS, freeze, paired_summary, read_run, reference_lock, report, screen_name
+from protocol import CPU_STAGES, GPU_STAGES, HERE, STUDIES
+from report import ARMS, check_protocol, freeze, paired_summary, read_run, reference_lock, report, screen_name
 
 
 def run_stage(stage, cache, out):
-    protocol = "study" if stage in ("cpu-check", "smoke") else stage
+    protocol = (CPU_STAGES | GPU_STAGES)[stage]
     config = STUDIES[protocol]
     out.mkdir(parents=True, exist_ok=False)
     def arm(phase, name, seed, dest, rate=None):
@@ -26,8 +26,12 @@ def run_stage(stage, cache, out):
             arm(phase, name, seed, paths[name], rates[name] if rates else None)
         return paired_summary(*(read_run(paths[name]) for name in ARMS))
 
-    check = "cpu-check" if stage == "cpu-check" else "smoke"
+    check = "cpu-check" if stage in CPU_STAGES else "smoke"
     summary = pair(check, 42, ARMS, {n: out / check / n for n in ARMS})
+    if check == "smoke":
+        for name in ARMS:
+            meta, _ = read_run(out / check / name)
+            check_protocol(meta, config, "eval")
     (out / "pair.json").write_text(json.dumps(summary, indent=2) + "\n")
     if stage not in STUDIES:
         return summary
@@ -47,7 +51,7 @@ def run_stage(stage, cache, out):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", required=True, choices=("cpu-check", "smoke", *STUDIES))
+    parser.add_argument("--stage", required=True, choices=(*CPU_STAGES, *GPU_STAGES))
     parser.add_argument("--cache", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
