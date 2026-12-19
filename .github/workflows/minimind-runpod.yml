@@ -5,7 +5,7 @@ on:
       stage:
         description: Experiment on one RTX 4090
         type: choice
-        options: [smoke, study, extended, smoke-115m, dense115m]
+        options: [smoke, study, extended, smoke-115m, dense115m, speedrun-smoke-115m, speedrun-115m]
         default: smoke
       total_usd:
         description: Total allowance including transient storage and cleanup

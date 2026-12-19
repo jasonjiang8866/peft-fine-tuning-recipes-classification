@@ -1,0 +1,122 @@
+# MiniMind Speedrun — Chasing 89.43% on a Consumer GPU
+
+How fast can a single consumer GPU train MiniMind-3 Dense from random weights
+to **4.313321170980407 nats per valid target**? The [OpenAI NanoGPT
+evaluation](https://deploymentsafety.openai.com/gpt-6-3-astra/capabilities-on-tracked-categories)
+in §2.1.3.1.3 of the GPT-6.3 Astra system card inspired the 89.43% goal.
+That evaluation used one H100 per trial. This experiment has its own model,
+data, baseline, target and four paired seeds. Its score belongs to MiniMind.
+
+## Starting point
+
+[Run 50316997635](DENSE115M.md#115m-result) on an RTX 4090 supplies the
+independent AdamW reference target and the two screened learning rates.
+Run `python -S speedrun_baseline.py` to check the frozen choices and reconstruct
+all eight first crossings from the [published curves](../../docs/MiniMind-115M-4090.html)
+and [CSV](results/115m-50316997635.csv).
+
+| Seed | AdamW time | Muon time | 10.57% of AdamW time |
+| --- | ---: | ---: | ---: |
+| 789 | 116.24 s | 71.31 s | 12.29 s |
+| 1011 | 121.04 s | 71.30 s | 12.79 s |
+| 1213 | 121.07 s | 71.32 s | 12.80 s |
+| 1415 | 118.93 s | 71.39 s | 12.57 s |
+
+Muon averaged **40.21%** saved. The original study's paired median was
+**40.54%**. Each Muon run first reached the target at update 520. With a
+uniform acceleration and unchanged trajectories, matching the goal would
+take another **5.66×** speedup. At 520 updates the equivalent constant
+cost is **24.25 ms/update**, including optimizer setup amortized through
+the crossing. The last scheduled evaluation inside each illustrative budget
+was update 80, with median CE 6.55075. These budgets describe the gap.
+
+## Round 1 · How much does right padding cost?
+
+Through the historical Muon crossings, 44.45% of the 16 × 511 shifted label
+slots per update carried a target on average. The remaining fraction cannot
+be read as a time saving. Each microbatch still has to accommodate its longest
+document, and optimizer work depends on parameter count.
+
+| Cell | Matrix optimizer | How inputs are handled |
+| --- | --- | --- |
+| fixed-adamw | AdamW at 0.000125 | Original 512 positions. Primary baseline. |
+| fixed-muon | Muon at 0.01 | Original 512 positions. Current recipe. |
+| grouped-adamw | AdamW at 0.000125 | Group similar lengths within an update and trim trailing padding. |
+| grouped-muon | Muon at 0.01 | Same grouping and trimming. Primary candidate. |
+
+Each update starts with exactly the same 16 documents in all four cells.
+The grouped layout sorts those 16 rows stably by the last nonzero token,
+then takes four groups of four. It rounds each group's longest span up to
+eight positions. Documents stay separate. Every valid shifted label, including
+EOS, keeps its original prefix and position. Each microbatch contributes its
+mean CE times its fraction of the update's valid labels. Clip once and take
+one optimizer step. The changed reduction order and BF16 kernels may change
+the numerical trajectory. Validation always uses the original padded layout.
+
+All four cells use the same 115,533,888 parameters, FP32 weights, BF16
+autocast, Flash SDPA, tied embedding and auxiliary AdamW at 0.0005. The
+[plan](configs/speedrun.json) pins the [15-layer protocol](DENSE115M.md)
+and stops each confirmation at update 1,200. This covers the historical
+latest crossing at 1,040 with eight more evaluation intervals. The original
+40-update warmup and 1,600-update cosine schedule are unchanged.
+
+The full stage starts with four unscored 20-update checks on seed 42.
+For each optimizer the final CE difference between layouts must be at most
+0.05 nats. CUDA events on updates 5–20 separate input plus forward/backward
+from clipping plus the optimizer. These stream intervals include dispatch
+gaps. Confirmation uses fresh processes without those events. A balanced
+order rotates the four cells through every position across seeds 789, 1011,
+1213 and 1415. These are repeat measurements on the same seeds and split.
+The full stage totals 20 trajectories, 19,280 updates and 984 evaluations.
+
+## Score and interpretation
+
+The primary comparison uses **grouped Muon versus fixed AdamW remeasured
+on the same GPU**. The two within-optimizer comparisons isolate the layout
+change. Comparing optimizers on both layouts reveals how much of the gain
+survives a faster baseline. Keep all five comparisons.
+
+- Start the synchronized training clock before optimizer creation. Include
+  data delivery, grouping, all updates and first-use overhead. Pause for
+  validation. The second clock includes scheduled validation.
+- Take the first scheduled CE at or below the frozen target on 512 evaluation
+  documents, every 20 updates. Keep the previous time as the lower bound.
+  A resolved win requires the candidate to beat that lower bound.
+- Average `100 × max(0, 1 − candidate_seconds / baseline_seconds)` across
+  the four paired seeds. Also report signed mean and median savings and
+  the signed wall-clock mean, so regressions stay visible.
+- A missed target is right-censored. Withhold the affected comparison and
+  mark the round incomplete. Never extrapolate or score a CPU or smoke run.
+  The goal requires a complete round and an unrounded primary score ≥ 89.43%.
+
+## Reproduce and verify
+
+Use [the pinned dependencies and cache preparation](README.md#reproduce).
+Run in this directory with new output paths.
+
+~~~bash
+python -S speedrun_baseline.py
+OMP_NUM_THREADS=2 python speedrun_parity.py --cache /tmp/mm-fixture
+OMP_NUM_THREADS=2 python run.py --stage cpu-speedrun-115m --cache /tmp/mm-fixture --output /tmp/mm-cpu-race
+# On one existing native-BF16 GPU with the verified official cache
+python run.py --stage speedrun-115m --cache /tmp/mm-official --output /tmp/mm-race
+python -S speedrun.py /tmp/mm-race --stage speedrun-115m
+~~~
+
+The parity check uses a synthetic batch of 16 padded to 512, with internal
+masked IDs. It recomputes layer activations on CPU to bound memory. It checks
+the weighted CE and all pre-clip gradients. The short CPU run uses 32-token
+inputs and requires the two layouts to agree within 0.0001 nats after two
+updates. Neither CPU check estimates CUDA speed.
+
+The manual [RTX 4090 workflow](../../.github/workflows/minimind-runpod.yml)
+accepts `speedrun-115m` or the optional standalone `speedrun-smoke-115m`.
+The full stage already includes the four checks. With paid confirmation
+off the workflow performs a read-only placement and budget check. A paid
+run requires the default branch and an explicit allowance including cleanup.
+
+Inspect `results/speedrun.json`, each cell's `run.json` and `eval.jsonl`.
+The controller verifies 42 files for a full run, including the official data
+manifest, and recomputes the report. Replay with the run's source revision
+and the downloaded `results` directory. A passing workflow indicates valid
+evidence. Read the report's status to determine the outcome.

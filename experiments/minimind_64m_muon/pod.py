@@ -12,6 +12,7 @@ import sys
 import time
 from urllib.parse import quote
 
+import speedrun
 from protocol import GPU_STAGES, HERE, P, STUDIES, fingerprint
 from report import ARMS, check_protocol, paired_summary, read_run, screen_name, summarize
 
@@ -101,8 +102,9 @@ def receive(result, stage, sha):
     folder = OUT / "results"
     folder.mkdir()
     files = result["files"]
-    expected = {"manifest.json", "pair.json"}
-    runs = [f"smoke/{arm}" for arm in ARMS]
+    race = stage in (speedrun.SMOKE, speedrun.FULL)
+    expected = {"manifest.json", "speedrun.json" if race else "pair.json"}
+    runs = speedrun.paths(stage) if race else [f"smoke/{arm}" for arm in ARMS]
     if stage in STUDIES:
         expected.update(("frozen.json", "report.json", "paired.csv", "validation-loss.png"))
         runs += [f"screen/{screen_name(arm, rate)}" for arm in ARMS for rate in config[arm + "_rates"]] + ["reference"]
@@ -125,6 +127,12 @@ def receive(result, stage, sha):
             or manifest["dataset_revision"] != P["dataset_revision"] or manifest["sequence_length"] != P["sequence_length"]
             or manifest["splits"] != json.loads((HERE / "configs/splits.json").read_text())):
         raise ValueError("Unexpected data provenance")
+    if race:
+        summary = speedrun.summarize(folder, stage, sha, manifest_sha, GPU)
+        if summary != json.loads((folder / "speedrun.json").read_text()):
+            raise ValueError("Returned speedrun report does not reproduce")
+        save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})
+        return
     arms = [read_run(folder / "smoke" / name) for name in ARMS]
     if paired_summary(*arms) != json.loads((folder / "pair.json").read_text()):
         raise ValueError("Smoke summary differs from the raw traces")

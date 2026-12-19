@@ -84,6 +84,8 @@ and 1,000–1,060 updates with AdamW. The median paired training time saving
 was **46.84% across four seeds**. Both arms used AdamW for the tied embedding
 and normalization weights. [Study design, measurements and limitations](experiments/minimind_64m_muon/EXTENDED.md#extended-64m-result) · [15-layer 115M experiment](experiments/minimind_64m_muon/DENSE115M.md)
 
+[MiniMind Speedrun](experiments/minimind_64m_muon/SPEEDRUN.md) measures how much training time length grouping saves with AdamW and Muon on a single consumer GPU.
+
 ## Features
 
 - **Efficient Fine-tuning**: Uses LoRA (Low-Rank Adaptation) for parameter-efficient fine-tuning
