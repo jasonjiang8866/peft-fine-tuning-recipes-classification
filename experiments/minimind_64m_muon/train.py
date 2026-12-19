@@ -291,7 +291,9 @@ def run(args):
                                 clip_optimizer=sum(b.elapsed_time(c) for _, b, c in events) / len(events))
     if meta["initial_sha256"] == meta["final_sha256"]:
         raise ValueError("Weights did not change")
-    (args.output / "run.json").write_text(json.dumps(meta, indent=2, allow_nan=False) + "\n")
+    receipt = args.output / "run.tmp"
+    receipt.write_text(json.dumps(meta, indent=2, allow_nan=False) + "\n")
+    receipt.replace(args.output / "run.json")
     print(f"{args.phase} {args.arm} seed={args.seed}: {baseline:.6f} -> {ce:.6f}, {seen_tokens} target tokens")
 
 
