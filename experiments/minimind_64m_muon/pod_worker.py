@@ -6,14 +6,41 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
 
+import speedrun
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path("/tmp/minimind-job")
 RESULT = {"status": "booting"}
+
+
+def completed_files(root, offset):
+    """Send only newly completed trajectories. The poller's offset acknowledges durable copies."""
+    runs = speedrun.paths(speedrun.FULL)
+    if not 0 <= offset <= len(runs):
+        raise ValueError("Invalid trajectory offset")
+    count = 0
+    while count < len(runs) and (root / "results" / runs[count] / "run.json").is_file():
+        count += 1
+    files = {}
+    if count > offset:
+        paths = {"manifest.json": root / "cache/manifest.json"}
+        for run in runs[offset:count]:
+            for filename in ("run.json", "eval.jsonl"):
+                name = f"{run}/{filename}"
+                paths[name] = root / "results" / name
+        total = 0
+        for name, path in paths.items():
+            total += path.stat().st_size
+            if total > 4_000_000 or path.is_symlink():
+                raise ValueError("Unexpected trajectory file")
+            data = path.read_bytes()
+            files[name] = dict(sha256=hashlib.sha256(data).hexdigest(), data=base64.b64encode(data).decode())
+    return dict(completed=count, offset=offset, pending=files)
 
 
 def work():
@@ -53,11 +80,14 @@ class Results(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + os.environ["RESULT_TOKEN"]):
             self.send_error(403)
             return
-        if self.path != "/result":
+        progress = re.fullmatch(r"/result/([0-9]{1,2})", self.path)
+        if self.path != "/result" and not (progress and os.environ["MINIMIND_STAGE"] == speedrun.FULL):
             self.send_error(404)
             return
         receipt = dict(RESULT, commit=os.environ["MINIMIND_SHA"], pod=os.environ["RUNPOD_POD_ID"])
-        if receipt["status"] == "running" and receipt["stage"] == os.environ["MINIMIND_STAGE"]:
+        if progress and receipt["status"] in ("running", "failed") and receipt["stage"] == speedrun.FULL:
+            receipt.update(completed_files(ROOT, int(progress[1])))
+        elif receipt["status"] == "running" and receipt["stage"] == os.environ["MINIMIND_STAGE"]:
             receipt["completed"] = sum(1 for _ in (ROOT / "results").rglob("run.json"))
         payload = json.dumps(receipt).encode()
         self.send_response(200)
