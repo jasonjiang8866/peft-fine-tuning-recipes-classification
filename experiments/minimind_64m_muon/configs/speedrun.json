@@ -1,0 +1,10 @@
+{
+  "reference_run": "50316997635",
+  "reference_commit": "7798aac6b49b851f5f101931058c94ebe742e812",
+  "dense115m_sha256": "b15b56a0a8911b7237f6a1b52a928e1f7800a5ae3dc26b4306587a56c2f8e7ac",
+  "target_ce": 4.313321170980407,
+  "goal_pct": 89.43,
+  "rates": {"adamw": 0.000125, "muon": 0.01},
+  "alignment": 8,
+  "stop_after": 1200
+}

@@ -32,6 +32,14 @@ jobs:
       - run: python run.py --stage cpu-check --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-pair"
       - name: Exercise the 15-layer model with both optimizers
         run: python run.py --stage cpu-check-115m --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-115m-pair"
+      - name: Compare fixed and grouped batches on the 15-layer model
+        run: python run.py --stage cpu-speedrun-115m --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-speedrun"
+      - name: Check full-width loss and gradients before clipping
+        run: python speedrun_parity.py --cache "$RUNNER_TEMP/mm-fixture" > "$RUNNER_TEMP/mm-speedrun/parity.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: minimind-speedrun-cpu
+          path: ${{ runner.temp }}/mm-speedrun/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: minimind-115m-cpu-pair
