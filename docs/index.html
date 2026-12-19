@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="在 MiniMind-3 上比较 Muon 和 AdamW 达到相同验证损失的时间，在 Qwen3.5-2B 上检查分类错误能否跨种子复现。">
+<title>Muon 与 AdamW · Interactive Research Reports</title>
+<style>
+:root{--paper:#f6f6f0;--white:#fff;--ink:#132c37;--muted:#50636b;--line:#d7dfd9;--green:#006755;--orange:#ac4a23;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{width:min(1080px,92%);margin:auto}
+header,footer,.bar,.byline{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{min-height:74px;border-bottom:1px solid var(--line)}
+a{color:var(--green);text-underline-offset:4px}
+a:focus-visible{outline:3px solid #d38220;outline-offset:4px}
+.brand,.cap,small,.badge{font:600 12px/1.45 var(--mono);letter-spacing:.06em}
+.brand{display:flex;align-items:center;gap:10px}
+.brand svg{width:28px}
+header a,.bar a,footer a{font-size:14px;font-weight:600}
+p,h1,h2,h3{margin:0}
+.intro{padding:44px 0 32px;display:grid;grid-template-columns:1.5fr 1fr;align-items:end;gap:28px}
+.intro p{font-size:16px;color:var(--muted);max-width:400px;margin:0 0 3px}
+.cap{color:var(--green);letter-spacing:.12em;text-transform:uppercase}
+h1{font-weight:700;font-size:clamp(34px,5.5vw,65px);letter-spacing:-.046em;line-height:1.17;margin-top:9px}
+h1 em{color:var(--green);font-style:normal}
+h2{font-size:20px;letter-spacing:-.02em}
+h3{font-size:clamp(20px,2.4vw,27px);letter-spacing:-.035em;line-height:1.35}
+.bar{padding:19px 0 12px}
+.bar .cap{color:var(--muted);letter-spacing:.055em}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.card{display:flex;flex-direction:column;padding:24px 26px 21px;gap:12px;background:var(--white);text-decoration:none;color:inherit;border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 15px #182e3504}
+.card:hover{border-color:var(--green);box-shadow:0 6px 19px #17352f0c}
+.card>p{font-size:15px;color:var(--muted)}
+.byline{font-size:13px}
+.byline small{color:var(--green)}
+.badge{padding:4px 8px;border-radius:6px;background:#e8f1ec;color:var(--green);font-size:11px;letter-spacing:0}
+.stat{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;margin:4px 0 0}
+.stat b{font:650 clamp(38px,4.1vw,49px)/1.12 system-ui,sans-serif;letter-spacing:-.05em;color:var(--green)}
+.stat span{font-size:14px}
+.meter{display:grid;grid-template-columns:62px minmax(0,1fr) 63px;gap:9px;align-items:center;font:600 13px/1.35 var(--mono);margin:7px 0}
+.meter span{text-align:right}
+.rail{height:9px;border-radius:5px;background:#dfe8e5;overflow:hidden}
+.rail i{display:block;box-sizing:border-box;height:100%;width:var(--n);border-radius:inherit;background:currentColor}
+.adamw{color:var(--orange)}
+.muon{color:var(--green)}
+.bottom{margin-top:auto;border-top:1px solid var(--line);padding-top:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--muted)}
+.bottom strong{font-size:14px;color:var(--green)}
+.card:hover .bottom strong{text-decoration:underline;text-underline-offset:4px}
+.aside{background:#163644;color:#e1eced;font-size:14px;border-radius:13px;margin:14px 0 10px;padding:16px 21px;display:flex;align-items:baseline;gap:16px}
+.aside b{flex-shrink:0;color:#a2eaca}
+.labels{display:flex;gap:5px;border-radius:7px;overflow:hidden;margin-top:6px}
+.labels span{background:var(--green);height:12px}
+.labels span:nth-child(2){background:#c75c27}.labels span:nth-child(3){background:#6875ad}
+.caption{color:var(--muted);font-size:13px;display:flex;flex-wrap:wrap;gap:2px 12px}
+footer{margin-top:32px;border-top:1px solid var(--line);padding:20px 0 39px;font-size:13px;color:var(--muted)}
+@media(max-width:760px){.intro,.cards{grid-template-columns:1fr;gap:13px}.intro{padding:26px 0 14px}.intro p{max-width:none;font-size:14px}header{min-height:56px;gap:5px}.card{padding:18px 17px 15px;gap:10px;border-radius:14px}.card>p{font-size:14px}.aside{display:block;padding:14px 16px}.aside b{display:block;margin-bottom:5px}.bar{padding:15px 0 10px;gap:3px}.bar .cap{font-size:11px}h2{font-size:18px}.brand{font-size:11px}.byline{gap:6px}.badge{font-size:10px}footer{margin-top:21px}.bottom{font-size:12px}.bottom strong{font-size:13px}.stat b{font-size:38px}.meter{font-size:12px;gap:6px}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#153845"/><path d="M5 8L12 16L19 19L27 20" fill="none" stroke="#ffae78" stroke-width="2.4"/><path d="M5 8L12 20L19 23L27 25" fill="none" stroke="#99ebc4" stroke-width="2.4"/></svg>PEFT RECIPES / RESEARCH</div>
+<a href="https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification">GitHub ↗</a>
+</header>
+<main>
+<div class="intro">
+<div><div class="cap">Interactive research reports</div><h1>Muon <em>vs.</em> AdamW</h1></div>
+<p>换一个优化器，模型能更快达到同一验证损失吗？在新闻分类中，换一个种子还能修正同一条错误吗？</p>
+</div>
+<section aria-labelledby="dense">
+<div class="bar"><h2 id="dense">01　MiniMind-3 全参数预训练</h2><span class="cap">RTX 4090 · 4 PAIRED SEEDS</span></div>
+<div class="cards">
+<a class="card" href="MiniMind-64M-Muon-4090.html">
+<div class="byline"><small>64M DENSE　/　8 层</small><span class="badge">CE 4.26499</span></div>
+<h3>同一目标，能少训练多久？</h3>
+<div class="stat"><b>46.84%</b><span>配对节时中位数</span></div>
+<div>
+<div class="meter adamw">AdamW<div class="rail"><i style="--n:100%"></i></div><span>242.8 s</span></div>
+<div class="meter muon">Muon<div class="rail"><i style="--n:53.06%"></i></div><span>128.8 s</span></div>
+</div>
+<p>四个种子都更早达标。切换首轮与扩展实验，查看逐步损失和学习率选择。</p>
+<div class="bottom"><span>两轮对照 · 每 20 步验证</span><strong>查看 64M →</strong></div>
+</a>
+<a class="card" href="MiniMind-115M-4090.html">
+<div class="byline"><small>115M DENSE　/　15 层</small><span class="badge">CE 4.31332</span></div>
+<h3>加深到 15 层，优势还在吗？</h3>
+<div class="stat"><b>40.54%</b><span>配对节时中位数</span></div>
+<div>
+<div class="meter adamw">AdamW<div class="rail"><i style="--n:49.42%"></i></div><span>120.0 s</span></div>
+<div class="meter muon">Muon<div class="rail"><i style="--n:29.37%"></i></div><span>71.3 s</span></div>
+</div>
+<p>Muon 每步多花 17.72%，四组都在第 520 步达标。AdamW 需要 1,000 至 1,040 步。</p>
+<div class="bottom"><span>自定义深度 · 21 条训练轨迹</span><strong>查看 115M →</strong></div>
+</a>
+</div>
+<div class="aside"><b>怎样跨规模比较</b><span>条形显示各自目标下的达标训练时间中位数，节时比例按种子配对后取中位数。统一到 CE 4.26499 时，115M 节时 41.65%。两轮使用不同机房的显卡，绝对时间差不能单独归因于模型深度。</span></div>
+</section>
+<section aria-labelledby="qwen">
+<div class="bar"><h2 id="qwen">02　Qwen3.5-2B 新闻分类</h2><span class="cap">AG NEWS · 17 PAIRED SEEDS</span></div>
+<div class="cards">
+<a class="card" href="Qwen-Error-Stability.html">
+<div class="byline"><small>错误稳定性</small><span class="badge">200 步 · 1,024 条测试样本</span></div>
+<h3>换个种子，还会错吗？</h3>
+<div class="stat"><b>258</b><span>条新闻出现过正误变化</span></div>
+<p>其中 121 条的变化方向随种子反转。按类别、样本和训练预算查看预测差异与配对区间。</p>
+<div class="bottom"><span>可筛选并导出 CSV</span><strong>查看逐条预测 →</strong></div>
+</a>
+<a class="card" href="AG-News-32.html">
+<div class="byline"><small>持续错分复核</small><span class="badge">单人审读 · 保留原标签</span></div>
+<h3>两种优化器始终错在哪？</h3>
+<div class="stat"><b>32</b><span>条新闻在 34 次预测中全部错分</span></div>
+<div class="labels" aria-hidden="true"><span style="flex:15"></span><span style="flex:15"></span><span style="flex:2"></span></div>
+<div class="caption"><span>15 条标签疑点</span><span>15 条类别边界</span><span>2 条盲点候选</span></div>
+<div class="bottom"><span>分析与原始数据行号</span><strong>查看复核依据 →</strong></div>
+</a>
+</div>
+</section>
+</main>
+<footer><span>每份报告内嵌数据，可单独保存并离线查看。外部证据链接需联网。</span><a href="https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/tree/main/docs">报告源文件 ↗</a></footer>
+</body>
+</html>

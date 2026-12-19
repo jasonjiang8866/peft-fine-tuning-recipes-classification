@@ -2,6 +2,20 @@
 
 Fine-tune a quantized language model for text classification with LoRA. The default recipe uses Llama-3.2-1B-Instruct. The GPU benchmarks below compare AdamW and Muon on AG News using the public Qwen3.5 text backbones.
 
+## [Interactive research reports](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/)
+
+Explore the paired runs in the browser. The four reports are in Chinese and
+work offline after download. Each report links to the evidence behind it.
+
+| Report | Main observation |
+| --- | --- |
+| [MiniMind-3 64M](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-64M-Muon-4090.html) | Muon saved 46.84% of training time to CE 4.26499 across four paired seeds. |
+| [MiniMind-3 115M](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-115M-4090.html) | Muon saved 40.54% to CE 4.31332 and 41.65% at the 64M target. |
+| [Qwen3.5-2B error stability](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/Qwen-Error-Stability.html) | On 121 of 1,024 test rows the direction of the correctness change reversed across seeds. |
+| [AG News review](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/AG-News-32.html) | Both arms missed 32 rows on every seed. Inspect predictions, review notes and source row IDs. |
+
+[Offline HTML files](docs/) · [115M measurements](experiments/minimind_64m_muon/DENSE115M.md#115m-result)
+
 ## Qwen3.5-2B optimizer results
 
 **On fresh seeds 55–58, Muon led AdamW by 0.657 percentage points in validation weighted F1 at 180 seconds and by 1.492 points at 200 steps.** Each pair ran on an RTX 4090 with the same data and a frozen 8-bit backbone. The Muon arm used Muon at `0.002` for the LoRA matrices and AdamW at `0.0002` for the classifier. The baseline used AdamW at `0.0002` for both.
