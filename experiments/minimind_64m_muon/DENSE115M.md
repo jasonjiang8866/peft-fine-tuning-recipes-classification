@@ -6,6 +6,50 @@ This is a custom 115M-class configuration of the
 [pinned MiniMind-3 implementation](https://github.com/jingyaogong/minimind/blob/96de8920ad12d888fb5c1c8ab4a42065f4c2ed98/model/model_minimind.py).
 Both arms train from random initialization. No pretrained weights are used.
 
+## 115M result
+
+**Muon reached 4.313321 nats per valid token first on all four seeds.**
+The median paired training time saving was **40.54%** and the saving including
+validation was **43.36%**. The independent AdamW reference set the common
+training budget at 116.314 seconds. The median paired CE difference at that
+time was −0.6789 (Muon minus AdamW). All four crossing intervals were disjoint,
+meeting the preregistered `scale_up` criteria.
+
+| Seed | AdamW seconds (updates) | Muon seconds (updates) | Training time saved |
+| --- | ---: | ---: | ---: |
+| 789 | 116.24 (1,000) | 71.31 (520) | 38.65% |
+| 1011 | 121.04 (1,040) | 71.30 (520) | 41.09% |
+| 1213 | 121.07 (1,040) | 71.32 (520) | 41.10% |
+| 1415 | 118.93 (1,020) | 71.39 (520) | 39.98% |
+
+Both selected matrix learning rates were inside the search grids, 0.000125
+for AdamW and 0.01 for Muon. Over 1,600 updates the median time per update
+was 116.38 ms for AdamW and 137.00 ms for Muon, a 17.72% increase. The
+median paired reduction in updates to the target was 49.51%.
+
+| Target source | CE | AdamW reached | Muon reached | Training time saved |
+| --- | ---: | ---: | ---: | ---: |
+| Reference at 400 | 5.497554 | 4/4 | 4/4 | 43.84% |
+| Reference at 1,000 (primary) | 4.313321 | 4/4 | 4/4 | 40.54% |
+| Extended 64M primary | 4.264990 | 4/4 | 4/4 | 41.65% |
+| Reference at 1,400 | 4.093522 | 2/4 | 4/4 | Withheld |
+
+AdamW seeds 1011 and 1213 were right-censored at the last target.
+The 64M and 115M studies used the same tokenized inputs and seed permutations
+on different RTX 4090 hosts. Even at the shared target, the 5.19 percentage
+point gap between the two savings estimates cannot be attributed to depth alone.
+
+[Interactive results](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-115M-4090.html) ·
+[Per-arm CSV](results/115m-50316997635.csv) ·
+[Run 50316997635](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/50316997635) ·
+[Source 7798aac](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/commit/7798aac6b49b851f5f101931058c94ebe742e812) ·
+[Independent inventory check](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/50329329476)
+
+The [original artifact](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/50316997635/artifacts/17241455936)
+has SHA-256 `4b234597e325fb171b84c3af292e967defd23bb310af6e84224f3a6414e17b47`.
+The CSV preserves its `paired.csv` fields with LF line endings. The report
+embeds the confirmation curves so they remain viewable after artifact expiry.
+
 ## Controlled change
 
 | | 64M extended | 115M Dense |

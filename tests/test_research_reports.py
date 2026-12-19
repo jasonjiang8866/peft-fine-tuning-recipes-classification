@@ -1,0 +1,100 @@
+"""Consistency checks for the public, self-contained HTML snapshots."""
+
+import csv
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import re
+from statistics import median
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs"
+RESULTS = ROOT / "experiments/minimind_64m_muon/results"
+STABILITY = ROOT / "runpod/qwen/history/stability"
+
+
+def read_rows(path):
+    with path.open(encoding="utf-8", newline="") as source:
+        return list(csv.DictReader(source))
+
+
+def embedded_data(path):
+    text = path.read_text(encoding="utf-8")
+    match = re.search(r'<script[^>]*type="application/json"[^>]*>(.*?)</script>', text, re.S)
+    return json.loads(match[1])
+
+
+class Links(HTMLParser):
+    def __init__(self, path):
+        super().__init__()
+        self.local = []
+        self.assets = []
+        self.feed(path.read_text(encoding="utf-8"))
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        href = attrs.get("href", "")
+        if tag == "a" and href and not href.startswith(("#", "https://")):
+            self.local.append(href)
+        if "src" in attrs or (tag == "link" and attrs.get("rel") == "stylesheet"):
+            self.assets.append(attrs.get("src", href))
+
+
+class ResearchReports(unittest.TestCase):
+    def test_offline_navigation(self):
+        index = DOCS / "index.html"
+        reports = sorted(path.name for path in DOCS.glob("*.html") if path != index)
+        self.assertCountEqual(Links(index).local, reports)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for path in DOCS.glob("*.html"):
+            links = Links(path)
+            self.assertEqual(links.assets, [], path)
+            if path != index:
+                self.assertIn("index.html", links.local)
+                self.assertIn("/" + path.name + ")", readme)
+            for link in links.local:
+                self.assertTrue((DOCS / link).is_file(), link)
+
+    def test_minimind_primary_crossings(self):
+        comparison = embedded_data(DOCS / "MiniMind-115M-4090.html")
+        prior = embedded_data(DOCS / "MiniMind-64M-Muon-4090.html")
+        extended = next(data for data in prior if data["run"] == "49336913046")
+        curves = {str(pair["seed"]): pair["curves"] for pair in extended["pairs"]}
+        self.assertEqual(curves, comparison["64M"]["tracks"])
+        index = (DOCS / "index.html").read_text(encoding="utf-8")
+        for model in ("64M", "115M"):
+            data = comparison[model]
+            target = data["audit"]["targets"]["1000"]
+            rows = read_rows(RESULTS / f"{model.lower()}-{data['billing']['run']}.csv")
+            expected = [(str(seed), arm) for seed in data["seeds"] for arm in ("adamw", "muon")]
+            self.assertCountEqual([(r["seed"], r["arm"]) for r in rows], expected)
+            for row in rows:
+                track = data["tracks"][row["seed"]][row["arm"]]
+                hit = next(point for point in track if point[3] <= target["loss"])
+                self.assertEqual(hit[:3], [int(row["update"]), float(row["training_s"]),
+                                            float(row["end_to_end_s"])])
+            saving = median(float(r["pair_saving_pct"]) for r in rows)
+            self.assertAlmostEqual(saving, target["median_pct"]["train"])
+            self.assertIn(f"{saving:.2f}%", index)
+
+    def test_ag_news_public_review(self):
+        text = (DOCS / "AG-News-32.html").read_text(encoding="utf-8")
+        self.assertNotIn('lang="en"', text)
+        rows = read_rows(STABILITY / "Qwen-200step-always-wrong.csv")
+        by_id = {r["row_id"]: r for r in rows}
+        cases = re.findall(r'<article [^>]*data-id="(\d+)"[^>]*data-y="([^"]+)"[^>]*>(.*?)</article>', text, re.S)
+        self.assertCountEqual([case[0] for case in cases], by_id.keys())
+        for row_id, label, case in cases:
+            expected = by_id[row_id]
+            self.assertEqual(label, expected["true_class"])
+            self.assertIn(f'test.csv#L{int(row_id) + 1}"', case)
+            # The first grid shows the 200-step predictions, the second a timed control.
+            primary = case.split('<div class="seedbox time">')[0]
+            cells = re.findall(r'class="cell c(\d)" title="种子 (\d+) ', primary)
+            seeds = expected["seeds"].split("|")
+            votes = [(vote, seed) for arm in ("adamw", "muon")
+                     for vote, seed in zip(expected[arm + "_predictions"].split("|"), seeds)]
+            self.assertEqual(cells, votes, row_id)
