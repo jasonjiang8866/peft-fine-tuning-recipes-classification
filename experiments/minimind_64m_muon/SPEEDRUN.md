@@ -120,3 +120,13 @@ The controller verifies 42 files for a full run, including the official data
 manifest, and recomputes the report. Replay with the run's source revision
 and the downloaded `results` directory. A passing workflow indicates valid
 evidence. Read the report's status to determine the outcome.
+
+During a full run, each completed trajectory is copied to the controller
+as soon as its metadata has been published atomically. Polls request only
+unacknowledged trajectories in the frozen order. A lost response leaves the
+offset unchanged. On failure or timeout, inspect `partial/unscored.json`
+and the checksummed traces already copied into `partial/`. They can identify
+slow phases and individual crossings. They do not earn a challenge score.
+The controller accepts a complete run only after the 42-file replay and
+comparison against every previously received digest. Cleanup and the time
+and dollar limits still apply on every exit.
