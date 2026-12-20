@@ -7,6 +7,70 @@ in §2.1.3.1.3 of the GPT-6.3 Astra system card inspired the 89.43% goal.
 That evaluation used one H100 per trial. This experiment has its own model,
 data, baseline, target and four paired seeds. Its score belongs to MiniMind.
 
+## Round 1 outcome · no score
+
+[Interactive W1 report in Chinese](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-FA2-W1.html) · [Offline HTML](../../docs/MiniMind-FA2-W1.html)
+
+The full RTX 4090 attempt at commit `3931c68db4d554de42bb8116254e62681c1f607a`
+hit its work deadline. The last counter reported **15 of 20** trajectory
+files on the worker. The downloaded archive held **0 of 42** required experiment
+files. None of the five comparisons can be scored. The historical 40.21%
+below describes the earlier fixed-layout study. This attempt gives no
+evidence for or against the 89.43% goal.
+
+### What survived
+
+The only three receipts covered preflight, allocation and cleanup.
+Two successive inventory reads confirmed absence. The elapsed allocation
+was 84 min 45 s, including cleanup, within the 90-minute allowance.
+This [redacted record](results/speedrun-115m-progress.json) contains relative
+milliseconds since allocation, phase names, progress counters and the
+administrative checks needed to review the timeline.
+
+| Observation | Time since allocation |
+| --- | ---: |
+| First full-stage poll, counter 0 | 5 min 20 s |
+| Counter 4, end of the four scheduled smoke slots | 6 min 31 s |
+| Counter 15, 11 further markers in the confirmation phase | 82 min 14 s |
+| Work timeout | 84 min 36 s |
+| Absence confirmed twice | 84 min 45 s |
+
+At the tested revision the worker counted local `run.json` files. It sent
+measurements to the controller only after the complete stage succeeded. The archive lacked 20 pairs of
+`run.json` and `eval.jsonl`, the official manifest and `speedrun.json`.
+A count cannot establish a loss, time to target, completed validation or
+a right-censored observation. The score is **unavailable**. It must never
+be entered as zero or estimated from the polling intervals.
+
+### Why the window was too short
+
+Of 90 minutes, 5 were reserved for cleanup. The controller stops starting new
+polls 30 seconds before the work deadline. After the fourth marker, the 16
+confirmation slots needed to average at most **292.44 seconds** to fit.
+The 11 observed intervals ranged from **370.37 to 454.42 seconds** with a
+**427.04-second median**. They include process startup, training, evaluation
+and polling jitter. They cannot rank the optimizers or layouts.
+
+At the fastest observed interval for every slot, startup and execution
+would take 105.28 minutes. At the median they would take 120.39 minutes.
+Both scenarios exclude cleanup and are for capacity planning only. The
+log does not establish why individual trajectories took this long.
+
+### Reproduce the audit
+
+From this directory, `python -S speedrun_timeout.py` rebuilds the timeline
+and lists all 42 missing files using the frozen schedule. Run
+`python -S -m unittest discover -s tests -p 'test_speedrun_timeout.py'`
+to check missing or reordered markers, extra fields, cleanup and the
+absence of a score. No GPU or third-party package is required.
+
+[PR #40](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/pull/40)
+subsequently added incremental transfer and digest checks. A timeout can now
+leave diagnostic traces on the controller. It cannot recover the first
+attempt. Full scoring still requires all 42 files. Use the first complete
+four-cell block to estimate the next window while keeping the target,
+schedule, split and seeds fixed.
+
 ## Starting point
 
 [Run 50316997635](DENSE115M.md#115m-result) on an RTX 4090 supplies the

@@ -58,6 +58,21 @@ class ResearchReports(unittest.TestCase):
             for link in links.local:
                 self.assertTrue((DOCS / link).is_file(), link)
 
+    def test_speedrun_w1_snapshot(self):
+        report = embedded_data(DOCS / "MiniMind-FA2-W1.html")
+        progress = json.loads((RESULTS / "speedrun-115m-progress.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["log"], progress)
+        review = report["review"]
+        self.assertIsNone(review["score_pct"])
+        self.assertEqual(review["last_observed_count"], progress["progress"][-1][1])
+        self.assertEqual(review["accepted_trajectories"], 0)
+        self.assertEqual(len(set(review["missing"])), 42)
+        self.assertEqual({(t["s"], t["d"]) for t in report["tiles"]},
+                         {(512, 64), (512, 128), (2048, 64), (2048, 128)})
+        states = [state for tile in report["tiles"] for state in tile["c"]]
+        self.assertEqual(len(states), 216)
+        self.assertEqual([states.count(i) for i in (0, 1, 2)], [84, 116, 16])
+
     def test_minimind_primary_crossings(self):
         comparison = embedded_data(DOCS / "MiniMind-115M-4090.html")
         prior = embedded_data(DOCS / "MiniMind-64M-Muon-4090.html")
