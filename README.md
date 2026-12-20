@@ -4,13 +4,14 @@ Fine-tune a quantized language model for text classification with LoRA. The defa
 
 ## [Interactive research reports](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/)
 
-Explore the paired runs in the browser. The four reports are in Chinese and
-work offline after download. Each report links to the evidence behind it.
+Explore the paired runs and the first Speedrun audit in the browser.
+The Chinese-language reports work offline after download.
 
 | Report | Main observation |
 | --- | --- |
 | [MiniMind-3 64M](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-64M-Muon-4090.html) | Muon saved 46.84% of training time to CE 4.26499 across four paired seeds. |
 | [MiniMind-3 115M](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-115M-4090.html) | Muon saved 40.54% to CE 4.31332 and 41.65% at the 64M target. |
+| [MiniMind 115M Speedrun and FA2 · W1](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-FA2-W1.html) | The first attempt timed out without a score. Inspect the 11 polling intervals, 42 missing files and 216 offline kernel configurations. |
 | [Qwen3.5-2B error stability](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/Qwen-Error-Stability.html) | On 121 of 1,024 test rows the direction of the correctness change reversed across seeds. |
 | [AG News review](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/AG-News-32.html) | Both arms missed 32 rows on every seed. Inspect predictions, review notes and source row IDs. |
 

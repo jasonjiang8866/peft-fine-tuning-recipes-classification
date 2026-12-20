@@ -8,7 +8,9 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import sys
+import tempfile
 import time
 from urllib.parse import quote
 
@@ -110,6 +112,32 @@ def receive(result, stage, sha):
         runs += [f"screen/{screen_name(arm, rate)}" for arm in ARMS for rate in config[arm + "_rates"]] + ["reference"]
         runs += [f"confirm/{arm}-{s}" for s in config["confirmation_seeds"] for arm in ARMS]
     expected.update(f"{r}/{file}" for r in runs for file in ("run.json", "eval.jsonl"))
+    manifest_sha = read_files(folder, files, expected)
+    if race:
+        summary = speedrun.summarize(folder, stage, sha, manifest_sha, GPU)
+        if summary != json.loads((folder / "speedrun.json").read_text()):
+            raise ValueError("Returned speedrun report does not reproduce")
+        partial = OUT / "partial"
+        if stage == speedrun.FULL and partial.is_dir():
+            saved = json.loads((partial / "unscored.json").read_text())
+            n = saved["completed"]
+            names = {"manifest.json"} | {f"{r}/{f}" for r in runs[:n] for f in ("run.json", "eval.jsonl")}
+            if (saved["sha"] != sha or saved["status"] != "partial_unscored" or not 0 < n <= len(runs)
+                    or names != set(saved["checksums"]) or partial.is_symlink()
+                    or any(p.is_symlink() or (not p.is_dir() and p.relative_to(partial).as_posix()
+                                             not in names | {"unscored.json"}) for p in partial.rglob("*"))):
+                raise ValueError("Unexpected contents in partial results")
+            for name, h in saved["checksums"].items():
+                if files[name]["sha256"] != h or hashlib.sha256((partial / name).read_bytes()).hexdigest() != h:
+                    raise ValueError("Previously verified trajectory changed")
+            shutil.rmtree(partial)
+        save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})
+        return
+    validate_study(folder, stage, sha, manifest_sha, config)
+    save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})
+
+
+def read_files(folder, files, expected):
     if set(files) != expected:
         raise ValueError("Unexpected or missing evidence files")
     for name in sorted(expected):
@@ -127,12 +155,10 @@ def receive(result, stage, sha):
             or manifest["dataset_revision"] != P["dataset_revision"] or manifest["sequence_length"] != P["sequence_length"]
             or manifest["splits"] != json.loads((HERE / "configs/splits.json").read_text())):
         raise ValueError("Unexpected data provenance")
-    if race:
-        summary = speedrun.summarize(folder, stage, sha, manifest_sha, GPU)
-        if summary != json.loads((folder / "speedrun.json").read_text()):
-            raise ValueError("Returned speedrun report does not reproduce")
-        save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})
-        return
+    return manifest_sha
+
+
+def validate_study(folder, stage, sha, manifest_sha, config):
     arms = [read_run(folder / "smoke" / name) for name in ARMS]
     if paired_summary(*arms) != json.loads((folder / "pair.json").read_text()):
         raise ValueError("Smoke summary differs from the raw traces")
@@ -149,7 +175,55 @@ def receive(result, stage, sha):
         summary, _ = summarize(folder, config)
         if summary != json.loads((folder / "report.json").read_text()):
             raise ValueError("Returned study report does not reproduce")
-    save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})
+
+
+def receive_progress(response, offset, sha):
+    """Validate contiguous completed arms before advancing the controller's cursor."""
+    count, files = response["completed"], response["pending"]
+    runs = speedrun.paths(speedrun.FULL)
+    if (response["offset"] != offset or type(count) is not int or not offset <= count <= len(runs)
+            or response["stage"] != speedrun.FULL or response["commit"] != sha):
+        raise ValueError("Invalid speedrun progress")
+    if count == offset:
+        if files:
+            raise ValueError("Unexpected replay at acknowledged offset")
+        return offset
+    fresh = runs[offset:count]
+    expected = {"manifest.json"} | {f"{r}/{f}" for r in fresh for f in ("run.json", "eval.jsonl")}
+    partial = OUT / "partial"
+    marker = partial / "unscored.json"
+    previous = json.loads(marker.read_text()) if offset else {"checksums": {}, "completed": 0, "sha": sha}
+    if previous["completed"] != offset or previous["sha"] != sha:
+        raise ValueError("Partial state is out of sequence")
+    checksums = previous["checksums"]
+    with tempfile.TemporaryDirectory(dir=OUT) as temp:
+        folder = Path(temp)
+        manifest_sha = read_files(folder, files, expected)
+        if offset and checksums["manifest.json"] != manifest_sha:
+            raise ValueError("Data changed during the transfer")
+        gpu = previous.get("gpu_uuid")
+        for name in fresh:
+            phase, seed, cell = name.split("/")
+            layout, arm = cell.split("-")
+            meta, rows = read_run(folder / name)
+            check_protocol(meta, speedrun.CONFIG, "eval")
+            speedrun.check_positions(meta, rows)
+            if ((meta["phase"], meta["seed"], meta["layout"], meta["arm"], meta["matrix_lr"], meta["updates"],
+                 meta["git_sha"], meta["manifest_sha256"], meta["gpu"]["name"]) !=
+                    (phase, int(seed), layout, arm, speedrun.PLAN["rates"][arm], speedrun.steps(phase, int(seed)),
+                     sha, manifest_sha, GPU)):
+                raise ValueError("Partial trajectory provenance mismatch")
+            gpu = gpu or meta["gpu"]["uuid"]
+            if not gpu or meta["gpu"]["uuid"] != gpu:
+                raise ValueError("GPU changed during the transfer")
+        partial.mkdir(exist_ok=bool(offset))
+        for name in expected:
+            path = partial / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).replace(path)
+            checksums[name] = files[name]["sha256"]
+        save(marker, dict(status="partial_unscored", completed=count, checksums=checksums, gpu_uuid=gpu, sha=sha))
+    return count
 
 
 def launch(api, owner, sha, stage, offer):
@@ -177,9 +251,11 @@ def launch(api, owner, sha, stage, offer):
     save(OUT / "allocation.json", state)
     deadline = state["start"] + seconds
     progress = None
+    offset = 0
     while time.time() + 30 < deadline:
         try:
-            response = request(f"https://{pod_id}-8888.proxy.runpod.net/result", token=token)
+            suffix = f"/{offset}" if stage == speedrun.FULL else ""
+            response = request(f"https://{pod_id}-8888.proxy.runpod.net/result{suffix}", token=token)
         except RuntimeError:
             time.sleep(5)
             continue
@@ -187,6 +263,8 @@ def launch(api, owner, sha, stage, offer):
             raise ValueError("Worker identity mismatch")
         # Show only known phase labels and counters. Hold back all CE values until acceptance.
         phase = response.get("stage")
+        if stage == speedrun.FULL and phase == stage and response["status"] in ("running", "failed"):
+            offset = receive_progress(response, offset, sha)
         if response["status"] == "running" and phase in ("dependencies", "prepare", stage):
             count = response.get("completed", 0)
             if type(count) is int and count >= 0 and (phase, count) != progress:

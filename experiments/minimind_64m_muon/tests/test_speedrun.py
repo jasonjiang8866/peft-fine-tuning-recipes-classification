@@ -1,6 +1,7 @@
 """The smoke and simulated receipts below never qualify as measured GPU results."""
 import base64
 import hashlib
+import io
 import json
 import os
 import sys
@@ -8,12 +9,13 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_study import write_run
 
 import pod
+import pod_worker
 import run
 import speedrun as race
 from speedrun_baseline import replay
@@ -146,6 +148,112 @@ class ReceiptTests(unittest.TestCase):
             files["speedrun.json"] = dict(data=base64.b64encode(b"{}").decode(), sha256=hashlib.sha256(b"{}").hexdigest())
             with self.assertRaisesRegex(ValueError, "does not reproduce"):
                 pod.receive({"files": files}, race.SMOKE, "fixture")
+
+    def progress_fixture(self):
+        files = self.prepare(race.FULL)
+        cache = self.dest / "cache"
+        cache.mkdir()
+        (self.root / "manifest.json").rename(cache / "manifest.json")
+        self.root.rename(self.dest / "results")
+        target = self.dest / "controller"
+        target.mkdir()
+        patcher = patch.object(pod, "OUT", target)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return files
+
+    def snapshot(self, offset):
+        return dict(pod_worker.completed_files(self.dest, offset), stage=race.FULL, commit="fixture")
+
+    def test_only_an_authenticated_full_stage_can_poll_a_prefix(self):
+        self.progress_fixture()
+        handler = Mock(path="/result/0", headers={}, wfile=io.BytesIO())
+        with (patch.dict(os.environ, RESULT_TOKEN="fixture", MINIMIND_STAGE=race.SMOKE,
+                         MINIMIND_SHA="fixture", RUNPOD_POD_ID="unit"),
+              patch.object(pod_worker, "ROOT", self.dest),
+              patch.object(pod_worker, "RESULT", dict(status="running", stage=race.FULL))):
+            pod_worker.Results.do_GET(handler)
+            handler.send_error.assert_called_once_with(403)
+            handler.headers = {"Authorization": "Bearer fixture"}
+            pod_worker.Results.do_GET(handler)
+            handler.send_error.assert_called_with(404)
+            self.assertEqual(handler.wfile.getvalue(), b"")
+            os.environ["MINIMIND_STAGE"] = race.FULL
+            pod_worker.Results.do_GET(handler)
+            handler.send_response.assert_called_once_with(200)
+            response = json.loads(handler.wfile.getvalue())
+            self.assertEqual(response["pod"], "unit")
+            self.assertEqual(pod.receive_progress(response, 0, "fixture"), 20)
+            handler.path = "/result/20"
+            handler.wfile = io.BytesIO()
+            pod_worker.Results.do_GET(handler)
+            self.assertEqual(json.loads(handler.wfile.getvalue())["pending"], {})
+
+    def test_lost_response_replays_only_whole_trajectories_and_never_scores_partial_results(self):
+        files = self.progress_fixture()
+        runs = race.paths(race.FULL)
+        unfinished = self.dest / "results" / runs[6] / "run.json"
+        unfinished.rename(unfinished.with_suffix(".tmp"))
+        first = self.snapshot(0)
+        self.assertEqual(first, self.snapshot(0))
+        self.assertEqual(first["completed"], 6)
+        self.assertEqual(len(first["pending"]), 13)
+        self.assertEqual(pod.receive_progress(first, 0, "fixture"), 6)
+        partial = pod.OUT / "partial"
+        marker = json.loads((partial / "unscored.json").read_text())
+        self.assertEqual((marker["status"], marker["completed"]), ("partial_unscored", 6))
+        self.assertEqual(len(list(partial.rglob("run.json"))), 6)
+        self.assertFalse((pod.OUT / "checksums.json").exists())
+        self.assertFalse((partial / "speedrun.json").exists())
+        self.assertEqual(self.snapshot(6)["pending"], {})
+        with self.assertRaises(FileNotFoundError):
+            race.summarize(partial, race.FULL)
+        unfinished.with_suffix(".tmp").rename(unfinished)
+        later = self.snapshot(6)
+        self.assertEqual(len(later["pending"]), 29)
+        self.assertEqual(pod.receive_progress(later, 6, "fixture"), 20)
+        pod.receive({"files": files}, race.FULL, "fixture")
+        self.assertFalse(partial.exists())
+        self.assertEqual(len(json.loads((pod.OUT / "checksums.json").read_text())), 42)
+
+    def test_controller_timeout_keeps_the_verified_prefix_after_a_lost_poll(self):
+        self.progress_fixture()
+        runs = race.paths(race.FULL)
+        (self.dest / "results" / runs[5] / "run.json").unlink()
+        api = Mock()
+        api.call.side_effect = [dict(id="unit"), dict(gpu=dict(id=pod.GPU), dataCenterId="r", cost=1.)]
+        offer = dict(total_usd=3., total_minutes=90, requested_regions=["r"])
+        replies = [RuntimeError("network"), dict(self.snapshot(0), pod="unit", status="running"),
+                   dict(self.snapshot(5), pod="unit", status="running")]
+        with (patch.object(pod, "request", side_effect=replies) as poll,
+              patch.object(pod.time, "sleep"), patch.object(pod.time, "time", side_effect=[0, 1, 5, 11, 5070]),
+              self.assertRaisesRegex(TimeoutError, "cleanup")):
+            pod.launch(api, "owner", "fixture", race.FULL, offer)
+        self.assertEqual([call.args[0].split("/")[-1] for call in poll.call_args_list], ["0", "0", "5"])
+        self.assertEqual(api.call.call_count, 2)
+        saved = json.loads((pod.OUT / "partial/unscored.json").read_text())
+        self.assertEqual((saved["status"], saved["completed"]), ("partial_unscored", 5))
+        self.assertFalse((pod.OUT / "checksums.json").exists())
+
+    def test_corrupt_progress_or_conflicting_final_copy_never_passes(self):
+        files = self.progress_fixture()
+        message = self.snapshot(0)
+        for override in ({"offset": 3}, {"completed": 21}, {"commit": "other"}, {"stage": race.SMOKE}):
+            with self.assertRaises(ValueError):
+                pod.receive_progress(message | override, 0, "fixture")
+        key = race.paths(race.FULL)[0] + "/eval.jsonl"
+        message["pending"][key]["data"] = "YQ=="
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            pod.receive_progress(message, 0, "fixture")
+        self.assertFalse((pod.OUT / "partial/unscored.json").exists())
+        pod.receive_progress(self.snapshot(0), 0, "fixture")
+        meta_key = race.paths(race.FULL)[0] + "/run.json"
+        changed = base64.b64decode(files[meta_key]["data"]) + b"\n"
+        files[meta_key] = dict(sha256=hashlib.sha256(changed).hexdigest(), data=base64.b64encode(changed).decode())
+        with self.assertRaisesRegex(ValueError, "Previously verified"):
+            pod.receive({"files": files}, race.FULL, "fixture")
+        self.assertTrue((pod.OUT / "partial/unscored.json").is_file())
+        self.assertFalse((pod.OUT / "checksums.json").exists())
 
 
 @unittest.skipUnless(os.environ.get("MINIMIND_TEST_CACHE"), "Needs the pinned CPU environment")

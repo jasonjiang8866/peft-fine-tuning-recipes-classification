@@ -9,6 +9,8 @@ data, baseline, target and four paired seeds. Its score belongs to MiniMind.
 
 ## Round 1 outcome · no score
 
+[Interactive W1 report in Chinese](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-FA2-W1.html) · [Offline HTML](../../docs/MiniMind-FA2-W1.html)
+
 The full RTX 4090 attempt at commit `3931c68db4d554de42bb8116254e62681c1f607a`
 hit its work deadline. The last counter reported **15 of 20** trajectory
 files on the worker. The downloaded archive held **0 of 42** required experiment
@@ -33,9 +35,8 @@ administrative checks needed to review the timeline.
 | Work timeout | 84 min 36 s |
 | Absence confirmed twice | 84 min 45 s |
 
-The [worker](pod_worker.py) counts local `run.json` files but transfers
-measurements only after the complete stage succeeds. The [controller](pod.py)
-receives the files only on that success path. The archive lacked 20 pairs of
+At the tested revision the worker counted local `run.json` files. It sent
+measurements to the controller only after the complete stage succeeded. The archive lacked 20 pairs of
 `run.json` and `eval.jsonl`, the official manifest and `speedrun.json`.
 A count cannot establish a loss, time to target, completed validation or
 a right-censored observation. The score is **unavailable**. It must never
@@ -63,12 +64,12 @@ and lists all 42 missing files using the frozen schedule. Run
 to check missing or reordered markers, extra fields, cleanup and the
 absence of a score. No GPU or third-party package is required.
 
-Before a repeat, transfer completed traces incrementally and verify their
-digests while the worker is alive. Keep partial traces for diagnosis and
-require the full matched set for scoring. Measure the first complete
-four-cell block to check the next allocation window. Keep the original
-target, schedule, split and seeds fixed. This report changes no launcher,
-training, scoring or budget behavior.
+[PR #40](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/pull/40)
+subsequently added incremental transfer and digest checks. A timeout can now
+leave diagnostic traces on the controller. It cannot recover the first
+attempt. Full scoring still requires all 42 files. Use the first complete
+four-cell block to estimate the next window while keeping the target,
+schedule, split and seeds fixed.
 
 ## Starting point
 
@@ -183,3 +184,13 @@ The controller verifies 42 files for a full run, including the official data
 manifest, and recomputes the report. Replay with the run's source revision
 and the downloaded `results` directory. A passing workflow indicates valid
 evidence. Read the report's status to determine the outcome.
+
+During a full run, each completed trajectory is copied to the controller
+as soon as its metadata has been published atomically. Polls request only
+unacknowledged trajectories in the frozen order. A lost response leaves the
+offset unchanged. On failure or timeout, inspect `partial/unscored.json`
+and the checksummed traces already copied into `partial/`. They can identify
+slow phases and individual crossings. They do not earn a challenge score.
+The controller accepts a complete run only after the 42-file replay and
+comparison against every previously received digest. Cleanup and the time
+and dollar limits still apply on every exit.
