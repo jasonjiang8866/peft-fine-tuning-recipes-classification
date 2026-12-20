@@ -97,6 +97,10 @@ and normalization weights. [Study design, measurements and limitations](experime
 
 ## Quick Start
 
+For an isolated **local RTX 5090 / single-GPU Muon vs AdamW smoke test**,
+see [local_gpu/README.md](local_gpu/README.md). It reuses the RunPod validation
+suite without launching a cloud GPU or changing the normal training environment.
+
 ### Prerequisites
 
 - Python 3.12 or higher
