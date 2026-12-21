@@ -42,6 +42,51 @@ from the repository root to check the curves and CSV. For a full replay
 of the original Actions archive, check its SHA-256 against the report,
 then use the recorded source revision and the replay command below.
 
+## Next experiment · where does one update spend its time?
+
+Use fixed Muon as the reference for investigating length grouping. Include
+both AdamW layouts to see whether the pattern depends on the optimizer.
+Each of the four cells starts in a fresh process with seed 42. Run the normal
+short check first, then trace **one extra update** on the next 16 documents.
+The GPU trace covers update 21. The CPU fixture uses four rows on update 3.
+The trace is outside the recorded losses, final weights, peak memory and
+smoke timers. The result stays `unscored` and cannot enter a confirmation.
+
+~~~bash
+# After preparing the corresponding cache, choose a new output directory.
+python run.py --stage cpu-profile-115m --cache /tmp/mm-fixture --output /tmp/mm-profile-cpu
+python -S speedrun.py /tmp/mm-profile-cpu --stage cpu-profile-115m
+# On one existing CUDA GPU with the verified official cache and CUPTI
+python run.py --stage profile-115m --cache /tmp/mm-official --output /tmp/mm-profile
+python -S speedrun.py /tmp/mm-profile --stage profile-115m
+~~~
+
+The manual RTX 4090 workflow also offers `profile-115m` with its usual
+preflight, explicit paid confirmation, budget and cleanup controls.
+The controller expects 14 files, including one compact `timeline.json`
+per cell. It verifies the original paired checks and the extra batch's
+document order digest, target count, per-layout positions and trace digest
+before accepting the recomputed `speedrun.json`. The raw Kineto trace lives
+in a temporary directory on the worker. The sidecars contain only relative
+intervals and batch metadata. Keep the original worker receipts private.
+
+Read `profile.cells` in the summary. Durations are in nanoseconds.
+
+| Measurement | Interpretation |
+| --- | --- |
+| `host_phase_ns` | Host wall spans for input selection, accumulation (including tensor upload), clipping, optimizer steps with gradient reset, and the final synchronization. AdamW handles the auxiliary parameters in the Muon cells. |
+| `cuda.counts`, `cuda.union_ns` | Recorded kernel, host-to-device (H2D) copy, other copy and memset events, plus host runtime launch, copy and synchronization calls. Each category uses its own interval union. |
+| `cuda.active_ns`, `cuda.uncovered_ns` | Union across device streams and its complement inside the step. Overlapping copies and kernels count once. Host spans and device times overlap too. |
+| `cuda.interior_gap_ns`, `cuda.largest_interior_gap_ns` | Total and largest gaps between visible device activities, excluding the leading and trailing edges. |
+| `cuda.uncovered_during_host_phase_ns` | Uncovered time coinciding with each host phase. Kernels may outlive the host scope that launched them. |
+| `cuda.uncovered_during_runtime_ns` | Time inside each runtime API category when the trace shows no active kernel, copy or memset. |
+
+A missing kernel, H2D or runtime launch record fails CUDA acceptance.
+CPU records have `cuda: null`. One profiled update can expose expensive
+copies or gaps, but profiler overhead and asynchronous scheduling limit
+attribution. Check gaps against launch and synchronization intervals before
+testing graph replay. Confirm any speedup separately on uninstrumented runs.
+
 ## Round 1 · first attempt, no score
 
 [Interactive W1 report in Chinese](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-FA2-W1.html) · [Offline HTML](../../docs/MiniMind-FA2-W1.html)

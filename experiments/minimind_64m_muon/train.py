@@ -179,10 +179,43 @@ def gpu_info():
                 memory_bytes=gpu.total_memory)
 
 
+def profile_next(args, step, indices, train, model, opts, micro, device):
+    """Capture one new batch, after freezing the last check and all unprofiled timings."""
+    from training_timeline import analyze, capture
+
+    def update(region):
+        with region("prepare"):
+            groups = [g for opt in opts for g in opt.param_groups]
+            for group, base in zip(groups, (speedrun.PLAN["rates"][args.arm], P["aux_lr"]), strict=True):
+                group["lr"] = base * lr_scale(step, speedrun.CONFIG)
+            raw = train[indices]
+        with region("accumulate"):
+            counts = accumulate(model, raw, micro, device, grouped=args.layout == "grouped")
+        with region("clip"):
+            torch.nn.utils.clip_grad_norm_(model.parameters(), P["grad_clip"], error_if_nonfinite=True)
+        names = ["muon", "adamw"] if args.arm == "muon" else ["adamw"]
+        for name, opt in zip(names, opts, strict=True):
+            with region(name):
+                opt.step()
+                opt.zero_grad(set_to_none=True)
+        return counts
+
+    valid, positions, trace = capture(device, update)
+    analyze(trace, args.arm, device)
+    payload = dict(cell=f"{args.layout}-{args.arm}", step=step, valid_targets=valid,
+                   input_positions=positions, order_sha256=hashlib.sha256(indices).hexdigest(), trace=trace)
+    path = args.output / "timeline.json"
+    path.write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n")
+    return sha(path)
+
+
 def run(args):
     config = STUDIES[args.protocol]
     rate, steps = profile(args, config)
     race = args.phase in speedrun.PHASES
+    diagnostic = getattr(args, "profile_next", False)
+    if diagnostic and args.phase not in ("speed-smoke", "speed-cpu"):
+        raise ValueError("Profiling is restricted to unscored Speedrun checks")
     cpu = args.phase in ("cpu-check", "speed-cpu")
     device = "cpu" if cpu else "cuda"
     gpu = None if cpu else gpu_info()
@@ -207,9 +240,11 @@ def run(args):
     if cpu:
         train, val = train[:, :32], val[:5, :32]
     batch, micro, every = (4, 2, 1) if cpu else (P["effective_batch"], P["microbatch"], P["eval_every"])
-    if len(train) < steps * batch or batch % micro:
+    documents = (steps + int(diagnostic)) * batch
+    if len(train) < documents or batch % micro:
         raise ValueError("Incompatible batch size or insufficient unique training documents")
-    order = np.random.default_rng(args.seed).permutation(len(train))[:steps * batch].astype("<i8")
+    selected = np.random.default_rng(args.seed).permutation(len(train))[:documents].astype("<i8")
+    order = selected[:steps * batch]
     model = load_model(args.cache, args.seed, config)
     if race and (model.config.dropout or any(not b.self_attn.is_causal for b in model.model.layers)):
         raise ValueError("Trimming requires dropout-free causal attention")
@@ -291,6 +326,11 @@ def run(args):
                                 clip_optimizer=sum(b.elapsed_time(c) for _, b, c in events) / len(events))
     if meta["initial_sha256"] == meta["final_sha256"]:
         raise ValueError("Weights did not change")
+    if diagnostic:
+        indices = selected[steps * batch:]
+        code_hashes["training_timeline.py"] = sha(HERE / "training_timeline.py")
+        with sdpa_kernel(backend):
+            meta["timeline_sha256"] = profile_next(args, steps + 1, indices, train, model, opts, micro, device)
     receipt = args.output / "run.tmp"
     receipt.write_text(json.dumps(meta, indent=2, allow_nan=False) + "\n")
     receipt.replace(args.output / "run.json")
@@ -308,4 +348,5 @@ if __name__ == "__main__":
     parser.add_argument("--layout", choices=speedrun.LAYOUTS)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--matrix-lr", type=float)
+    parser.add_argument("--profile-next", action="store_true")
     run(parser.parse_args())

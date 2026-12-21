@@ -14,6 +14,8 @@ STUDIES = {"study": P, "extended": P | EXTENSION, "dense115m": P | EXTENSION | D
 CPU_STAGES = {"cpu-check": "study", "cpu-check-115m": "dense115m"}
 GPU_STAGES = {"smoke": "study", "smoke-115m": "dense115m", **{key: key for key in STUDIES}}
 CPU_STAGES["cpu-speedrun-115m"] = "dense115m"
+CPU_STAGES["cpu-profile-115m"] = "dense115m"
+GPU_STAGES["profile-115m"] = "dense115m"
 GPU_STAGES.update({"speedrun-smoke-115m": "dense115m", "speedrun-115m": "dense115m"})
 
 
