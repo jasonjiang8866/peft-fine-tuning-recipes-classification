@@ -7,7 +7,42 @@ in §2.1.3.1.3 of the GPT-6.3 Astra system card inspired the 89.43% goal.
 That evaluation used one H100 per trial. This experiment has its own model,
 data, baseline, target and four paired seeds. Its score belongs to MiniMind.
 
-## Round 1 outcome · no score
+## Round 1 · completed repeat, Run 02
+
+[Interactive report](../../docs/MiniMind-Speedrun-115M-Run02.html) · [16 first crossings](results/speedrun-115m-50589440801.csv) · [RTX 4090 run 50589440801](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/50589440801)
+
+The repeat at `c30b430a58defa4808b1311f6ae6831025e64438` returned
+all 42 experiment files. The preregistered comparison of grouped Muon
+against fixed AdamW saved **47.89%** of training time on average,
+41.54 percentage points short of 89.43%. All four pairs cleared the
+previous validation bound. Including evaluations gave 48.30% mean savings.
+
+| Layout and optimizer | First observed update | Median training time | Paired mean savings vs fixed AdamW |
+| --- | ---: | ---: | ---: |
+| Fixed AdamW | 1,000–1,040 | 307.23 s | baseline |
+| Fixed Muon | 520 | 157.48 s | 48.89% |
+| Grouped AdamW | 1,000–1,040 | 306.21 s | 0.89% |
+| Grouped Muon | 520 | 160.17 s | 47.89% |
+
+The table retains signed savings. Grouping reduced input positions by
+46.12% over 1,200 updates, preserving all 17,450,208 valid targets per
+configuration across seeds. With Muon held fixed, three of four pairs
+took longer to reach the target after grouping (mean increase 1.99%).
+With both arms grouped, Muon saved 47.42% against grouped AdamW.
+
+The historical 40.21% describes a different run. Median fixed AdamW and
+Muon times there were 119.99 s and 71.31 s respectively. Both increased
+on the repeat, with a larger relative increase for AdamW. The two runs
+had identical crossing steps per seed. The change in relative savings
+does not establish a speedup from grouping or identify a hardware cause.
+
+The offline report embeds all 984 validation observations. Run
+`python -S -m unittest discover -s tests -p test_research_reports.py`
+from the repository root to check the curves and CSV. For a full replay
+of the original Actions archive, check its SHA-256 against the report,
+then use the recorded source revision and the replay command below.
+
+## Round 1 · first attempt, no score
 
 [Interactive W1 report in Chinese](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-FA2-W1.html) · [Offline HTML](../../docs/MiniMind-FA2-W1.html)
 
@@ -67,9 +102,8 @@ absence of a score. No GPU or third-party package is required.
 [PR #40](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/pull/40)
 subsequently added incremental transfer and digest checks. A timeout can now
 leave diagnostic traces on the controller. It cannot recover the first
-attempt. Full scoring still requires all 42 files. Use the first complete
-four-cell block to estimate the next window while keeping the target,
-schedule, split and seeds fixed.
+attempt. Full scoring still requires all 42 files. The completed repeat
+kept the target, schedule, split and seeds fixed.
 
 ## Starting point
 

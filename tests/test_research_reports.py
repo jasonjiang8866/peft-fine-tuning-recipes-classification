@@ -5,7 +5,7 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
-from statistics import median
+from statistics import mean, median
 import unittest
 
 
@@ -72,6 +72,61 @@ class ResearchReports(unittest.TestCase):
         states = [state for tile in report["tiles"] for state in tile["c"]]
         self.assertEqual(len(states), 216)
         self.assertEqual([states.count(i) for i in (0, 1, 2)], [84, 116, 16])
+
+    def test_speedrun_repeat_from_embedded_curves(self):
+        page = DOCS / "MiniMind-Speedrun-115M-Run02.html"
+        report = embedded_data(page)
+        summary = report["summary"]
+        plan = json.loads((RESULTS.parent / "configs/speedrun.json").read_text())
+        self.assertEqual(summary["plan"], plan)
+        self.assertEqual(summary["status"], "below_goal")
+        self.assertEqual(report["run"], 50589440801)
+        self.assertEqual(report["artifact_sha256"],
+                         "96af4fbaf60feedb4500b4336c730da7d7b586abdd1b0ff04e928fd145c5c3f4")
+        for field in ("gpu_uuid", "pod_id", "inventory_run", "estimated_usd", "US$", "RUNPOD_API_KEY"):
+            self.assertNotIn(field, page.read_text(encoding="utf-8"))
+        csv_rows = read_rows(RESULTS / "speedrun-115m-50589440801.csv")
+        table = {(int(r["seed"]), r["cell"]): r for r in csv_rows}
+        self.assertEqual(len(table), 16)
+        self.assertEqual(len(csv_rows), 16)
+        cells = {"fixed-adamw", "fixed-muon", "grouped-adamw", "grouped-muon"}
+        self.assertEqual(set(report["smoke"]), cells)
+        for cell, rows in report["smoke"].items():
+            self.assertEqual([r[0] for r in rows], [0, 20])
+            self.assertIsNone(summary["checks"]["cells"][cell]["first_hit"])
+            self.assertEqual(rows[-1][3], summary["checks"]["cells"][cell]["last_ce"])
+        seeds = [789, 1011, 1213, 1415]
+        self.assertEqual([r["seed"] for r in summary["confirmations"]], seeds)
+        hits = {}
+        for record in summary["confirmations"]:
+            seed = record["seed"]
+            curves = report["curves"][str(seed)]
+            self.assertEqual(set(curves), cells)
+            self.assertEqual(len({tuple(r[4] for r in rows) for rows in curves.values()}), 1)
+            for cell, rows in curves.items():
+                self.assertEqual([r[0] for r in rows], list(range(0, 1201, 20)))
+                self.assertTrue(all(r[6] == 117394 for r in rows))
+                index = next(i for i, r in enumerate(rows) if r[3] <= plan["target_ce"])
+                hit, ref = rows[index], table[seed, cell]
+                hits[seed, cell] = hit
+                self.assertEqual(hit[:3], [int(ref["first_step"]), float(ref["first_train_s"]),
+                                           float(ref["first_wall_s"])])
+                self.assertEqual(float(ref["previous_train_s"]), rows[index - 1][1])
+                shown = record["cells"][cell]["first_hit"]
+                self.assertEqual(hit[:3], [shown["update"], shown["seconds"], shown["wall_s"]])
+                self.assertEqual(rows[-1][5], int(ref["positions_at_1200"]))
+        self.assertEqual(len(summary["comparisons"]), 5)
+        for comparison in summary["comparisons"].values():
+            def savings(clock):
+                return [100 * (1 - hits[s, comparison["candidate"]][clock] /
+                               hits[s, comparison["baseline"]][clock]) for s in seeds]
+            signed = savings(1)
+            self.assertEqual(signed, [pair["saving_pct"] for pair in comparison["pairs"]])
+            self.assertAlmostEqual(mean(signed), comparison["signed_mean_pct"])
+            self.assertAlmostEqual(mean(max(0, v) for v in signed), comparison["score_pct"])
+            self.assertAlmostEqual(mean(savings(2)), comparison["wall_mean_pct"])
+        self.assertAlmostEqual(summary["comparisons"]["overall"]["score_pct"], 47.89449, places=5)
+        self.assertLess(summary["comparisons"]["layout_muon"]["signed_mean_pct"], 0)
 
     def test_minimind_primary_crossings(self):
         comparison = embedded_data(DOCS / "MiniMind-115M-4090.html")
