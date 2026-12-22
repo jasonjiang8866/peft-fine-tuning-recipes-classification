@@ -104,7 +104,7 @@ def receive(result, stage, sha):
     folder = OUT / "results"
     folder.mkdir()
     files = result["files"]
-    race = stage in (speedrun.SMOKE, speedrun.FULL)
+    race = stage in (speedrun.SMOKE, speedrun.FULL, speedrun.PROFILE)
     expected = {"manifest.json", "speedrun.json" if race else "pair.json"}
     runs = speedrun.paths(stage) if race else [f"smoke/{arm}" for arm in ARMS]
     if stage in STUDIES:
@@ -112,6 +112,8 @@ def receive(result, stage, sha):
         runs += [f"screen/{screen_name(arm, rate)}" for arm in ARMS for rate in config[arm + "_rates"]] + ["reference"]
         runs += [f"confirm/{arm}-{s}" for s in config["confirmation_seeds"] for arm in ARMS]
     expected.update(f"{r}/{file}" for r in runs for file in ("run.json", "eval.jsonl"))
+    if stage == speedrun.PROFILE:
+        expected.update(f"{r}/timeline.json" for r in runs)
     manifest_sha = read_files(folder, files, expected)
     if race:
         summary = speedrun.summarize(folder, stage, sha, manifest_sha, GPU)

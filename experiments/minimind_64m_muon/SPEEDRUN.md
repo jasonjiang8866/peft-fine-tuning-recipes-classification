@@ -7,7 +7,87 @@ in §2.1.3.1.3 of the GPT-6.3 Astra system card inspired the 89.43% goal.
 That evaluation used one H100 per trial. This experiment has its own model,
 data, baseline, target and four paired seeds. Its score belongs to MiniMind.
 
-## Round 1 outcome · no score
+## Round 1 · completed repeat, Run 02
+
+[Interactive report](../../docs/MiniMind-Speedrun-115M-Run02.html) · [16 first crossings](results/speedrun-115m-50589440801.csv) · [RTX 4090 run 50589440801](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/50589440801)
+
+The repeat at `c30b430a58defa4808b1311f6ae6831025e64438` returned
+all 42 experiment files. The preregistered comparison of grouped Muon
+against fixed AdamW saved **47.89%** of training time on average,
+41.54 percentage points short of 89.43%. All four pairs cleared the
+previous validation bound. Including evaluations gave 48.30% mean savings.
+
+| Layout and optimizer | First observed update | Median training time | Paired mean savings vs fixed AdamW |
+| --- | ---: | ---: | ---: |
+| Fixed AdamW | 1,000–1,040 | 307.23 s | baseline |
+| Fixed Muon | 520 | 157.48 s | 48.89% |
+| Grouped AdamW | 1,000–1,040 | 306.21 s | 0.89% |
+| Grouped Muon | 520 | 160.17 s | 47.89% |
+
+The table retains signed savings. Grouping reduced input positions by
+46.12% over 1,200 updates, preserving all 17,450,208 valid targets per
+configuration across seeds. With Muon held fixed, three of four pairs
+took longer to reach the target after grouping (mean increase 1.99%).
+With both arms grouped, Muon saved 47.42% against grouped AdamW.
+
+The historical 40.21% describes a different run. Median fixed AdamW and
+Muon times there were 119.99 s and 71.31 s respectively. Both increased
+on the repeat, with a larger relative increase for AdamW. The two runs
+had identical crossing steps per seed. The change in relative savings
+does not establish a speedup from grouping or identify a hardware cause.
+
+The offline report embeds all 984 validation observations. Run
+`python -S -m unittest discover -s tests -p test_research_reports.py`
+from the repository root to check the curves and CSV. For a full replay
+of the original Actions archive, check its SHA-256 against the report,
+then use the recorded source revision and the replay command below.
+
+## Next experiment · where does one update spend its time?
+
+Use fixed Muon as the reference for investigating length grouping. Include
+both AdamW layouts to see whether the pattern depends on the optimizer.
+Each of the four cells starts in a fresh process with seed 42. Run the normal
+short check first, then trace **one extra update** on the next 16 documents.
+The GPU trace covers update 21. The CPU fixture uses four rows on update 3.
+The trace is outside the recorded losses, final weights, peak memory and
+smoke timers. The result stays `unscored` and cannot enter a confirmation.
+
+~~~bash
+# After preparing the corresponding cache, choose a new output directory.
+python run.py --stage cpu-profile-115m --cache /tmp/mm-fixture --output /tmp/mm-profile-cpu
+python -S speedrun.py /tmp/mm-profile-cpu --stage cpu-profile-115m
+# On one existing CUDA GPU with the verified official cache and CUPTI
+python run.py --stage profile-115m --cache /tmp/mm-official --output /tmp/mm-profile
+python -S speedrun.py /tmp/mm-profile --stage profile-115m
+~~~
+
+The manual RTX 4090 workflow also offers `profile-115m` with its usual
+preflight, explicit paid confirmation, budget and cleanup controls.
+The controller expects 14 files, including one compact `timeline.json`
+per cell. It verifies the original paired checks and the extra batch's
+document order digest, target count, per-layout positions and trace digest
+before accepting the recomputed `speedrun.json`. The raw Kineto trace lives
+in a temporary directory on the worker. The sidecars contain only relative
+intervals and batch metadata. Keep the original worker receipts private.
+
+Read `profile.cells` in the summary. Durations are in nanoseconds.
+
+| Measurement | Interpretation |
+| --- | --- |
+| `host_phase_ns` | Host wall spans for input selection, accumulation (including tensor upload), clipping, optimizer steps with gradient reset, and the final synchronization. AdamW handles the auxiliary parameters in the Muon cells. |
+| `cuda.counts`, `cuda.union_ns` | Recorded kernel, host-to-device (H2D) copy, other copy and memset events, plus host runtime launch, copy and synchronization calls. Each category uses its own interval union. |
+| `cuda.active_ns`, `cuda.uncovered_ns` | Union across device streams and its complement inside the step. Overlapping copies and kernels count once. Host spans and device times overlap too. |
+| `cuda.interior_gap_ns`, `cuda.largest_interior_gap_ns` | Total and largest gaps between visible device activities, excluding the leading and trailing edges. |
+| `cuda.uncovered_during_host_phase_ns` | Uncovered time coinciding with each host phase. Kernels may outlive the host scope that launched them. |
+| `cuda.uncovered_during_runtime_ns` | Time inside each runtime API category when the trace shows no active kernel, copy or memset. |
+
+A missing kernel, H2D or runtime launch record fails CUDA acceptance.
+CPU records have `cuda: null`. One profiled update can expose expensive
+copies or gaps, but profiler overhead and asynchronous scheduling limit
+attribution. Check gaps against launch and synchronization intervals before
+testing graph replay. Confirm any speedup separately on uninstrumented runs.
+
+## Round 1 · first attempt, no score
 
 [Interactive W1 report in Chinese](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-FA2-W1.html) · [Offline HTML](../../docs/MiniMind-FA2-W1.html)
 
@@ -67,9 +147,8 @@ absence of a score. No GPU or third-party package is required.
 [PR #40](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/pull/40)
 subsequently added incremental transfer and digest checks. A timeout can now
 leave diagnostic traces on the controller. It cannot recover the first
-attempt. Full scoring still requires all 42 files. Use the first complete
-four-cell block to estimate the next window while keeping the target,
-schedule, split and seeds fixed.
+attempt. Full scoring still requires all 42 files. The completed repeat
+kept the target, schedule, split and seeds fixed.
 
 ## Starting point
 

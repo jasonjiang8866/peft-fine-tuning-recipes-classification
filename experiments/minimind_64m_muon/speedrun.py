@@ -17,7 +17,9 @@ LAYOUTS = ("fixed", "grouped")
 CELLS = tuple(f"{layout}-{arm}" for layout in LAYOUTS for arm in ARMS)
 PHASES = ("speed-cpu", "speed-smoke", "speed-confirm")
 CPU, SMOKE, FULL = "cpu-speedrun-115m", "speedrun-smoke-115m", "speedrun-115m"
-STAGES = (CPU, SMOKE, FULL)
+CPU_PROFILE, PROFILE = "cpu-profile-115m", "profile-115m"
+PROFILES = (CPU_PROFILE, PROFILE)
+STAGES = (CPU, SMOKE, FULL, *PROFILES)
 # A balanced Latin square. Each cell runs in each position once.
 ORDERS = ((0, 1, 3, 2), (1, 2, 0, 3), (2, 3, 1, 0), (3, 0, 2, 1))
 
@@ -35,7 +37,7 @@ def blocks(stage):
             or not 0 < PLAN["stop_after"] <= CONFIG["max_updates"]
             or PLAN["stop_after"] % CONFIG["eval_every"]):
         raise ValueError("Unknown stage or incompatible frozen protocol")
-    yield ("speed-cpu" if stage == CPU else "speed-smoke"), 42, CELLS
+    yield ("speed-cpu" if stage in (CPU, CPU_PROFILE) else "speed-smoke"), 42, CELLS
     if stage == FULL:
         for seed, order in zip(CONFIG["confirmation_seeds"], ORDERS, strict=True):
             yield "speed-confirm", seed, tuple(CELLS[i] for i in order)
@@ -60,11 +62,14 @@ def check_positions(meta, rows):
             raise ValueError("Impossible input positions or target count")
 
 
-def check_block(root, phase, seed, cells, revision=None, manifest_sha=None, gpu_name=None):
+def check_block(root, phase, seed, cells, revision=None, manifest_sha=None, gpu_name=None, *, profiling=False):
     runs = {}
     for cell in cells:
         layout, arm = cell.split("-")
         meta, rows = read_run(root / phase / str(seed) / cell)
+        if (("timeline_sha256" in meta) != profiling
+                or (root / phase / str(seed) / cell / "timeline.json").exists() != profiling):
+            raise ValueError("Timeline evidence is exclusive to a profile stage")
         if (meta["phase"], meta["seed"], meta["arm"], meta["layout"], meta["updates"], meta["matrix_lr"]) != (
                 phase, seed, arm, layout, steps(phase, seed), PLAN["rates"][arm]):
             raise ValueError("Unexpected speedrun cell or learning rate")
@@ -144,8 +149,12 @@ def comparison(records, base, candidate):
 
 def summarize(root, stage, revision=None, manifest_sha=None, gpu_name=None):
     records, identity = [], None
+    profile = None
     for phase, seed, cells in blocks(stage):
-        runs = check_block(root, phase, seed, cells, revision, manifest_sha, gpu_name)
+        runs = check_block(root, phase, seed, cells, revision, manifest_sha, gpu_name, profiling=stage in PROFILES)
+        if stage in PROFILES:
+            from training_timeline import replay
+            profile = replay(root / phase / str(seed), runs)
         meta = runs["fixed-adamw"][0]
         current = {k: meta[k] for k in ("gpu", "git_sha", "versions", "code_hashes", "manifest_sha256",
                                         "protocol_sha256", "dtype", "sdpa")}
@@ -155,6 +164,8 @@ def summarize(root, stage, revision=None, manifest_sha=None, gpu_name=None):
         measurements = {cell: measure(runs[cell], phase == "speed-confirm") for cell in cells}
         records.append(dict(seed=seed, cells=measurements))
     result = dict(stage=stage, plan=PLAN, checks=records[0], confirmations=records[1:], status="unscored")
+    if profile is not None:
+        result["profile"] = profile
     if stage == FULL:
         comparisons = {name: comparison(records[1:], base, candidate) for name, base, candidate in (
             ("overall", "fixed-adamw", "grouped-muon"), ("optimizer", "fixed-adamw", "fixed-muon"),
@@ -174,8 +185,9 @@ def run_stage(stage, cache, out):
             layout, arm = cell.split("-")
             subprocess.run([sys.executable, str(HERE / "train.py"), "--protocol", "dense115m",
                             "--phase", phase, "--arm", arm, "--layout", layout, "--seed", str(seed),
-                            "--cache", str(cache), "--output", str(out / phase / str(seed) / cell)], check=True)
-        check_block(out, phase, seed, cells)
+                            "--cache", str(cache), "--output", str(out / phase / str(seed) / cell),
+                            *(["--profile-next"] if stage in PROFILES else [])], check=True)
+        check_block(out, phase, seed, cells, profiling=stage in PROFILES)
     summary = summarize(out, stage)
     (out / "speedrun.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
     return {"status": summary["status"], "stage": stage}

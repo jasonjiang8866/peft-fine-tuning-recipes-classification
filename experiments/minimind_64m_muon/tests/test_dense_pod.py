@@ -27,7 +27,7 @@ class DensePodTests(unittest.TestCase):
             launch.assert_not_called()
             pod.os.environ["MINIMIND_CONFIRM_PAID"] = "true"
             for stage, size in (("smoke", "64m"), ("extended", "64m"), ("smoke-115m", "115m"),
-                                ("dense115m", "115m")):
+                                ("dense115m", "115m"), ("profile-115m", "115m")):
                 owner = f"minimind{size}-123-1"
                 pod.os.environ["MINIMIND_STAGE"] = stage
                 sys.argv[1] = "launch"
@@ -37,10 +37,11 @@ class DensePodTests(unittest.TestCase):
                 pod.main()
                 cleanup.assert_called_with(provider.return_value, owner)
             sys.argv[1] = "launch"
-            pod.os.environ["MINIMIND_STAGE"] = "cpu-check-115m"
-            with self.assertRaisesRegex(ValueError, "Unknown"):
-                pod.main()
-            self.assertEqual(launch.call_count, 4)
+            for stage in ("cpu-check-115m", "cpu-profile-115m"):
+                pod.os.environ["MINIMIND_STAGE"] = stage
+                with self.assertRaisesRegex(ValueError, "Unknown"):
+                    pod.main()
+            self.assertEqual(launch.call_count, 5)
 
     def test_only_report_progress_changes_without_exposing_worker_payloads(self):
         api, sha = Mock(), "b" * 40

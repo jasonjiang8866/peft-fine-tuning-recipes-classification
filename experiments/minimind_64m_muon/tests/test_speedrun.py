@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_study import write_run
+from test_training_timeline import write_timeline
 
 import pod
 import pod_worker
@@ -69,7 +70,8 @@ class ReceiptTests(unittest.TestCase):
 
     def simulate(self, cmd, check):
         self.assertTrue(check)
-        args = dict(zip(cmd[2::2], cmd[3::2], strict=True))
+        options = [opt for opt in cmd[2:] if opt != "--profile-next"]
+        args = dict(zip(options[::2], options[1::2], strict=True))
         arm, layout, phase = (args[key] for key in ("--arm", "--layout", "--phase"))
         seed = int(args["--seed"])
         path = Path(args["--output"])
@@ -91,6 +93,8 @@ class ReceiptTests(unittest.TestCase):
         meta["code_hashes"]["configs/speedrun.json"] = hashlib.sha256((race.HERE / "configs/speedrun.json").read_bytes()).hexdigest()
         if phase == "speed-smoke":
             meta["smoke_ms"] = dict(samples=16, input_forward_backward=1., clip_optimizer=2.)
+        if "--profile-next" in cmd:
+            write_timeline(path, meta)
         (path / "run.json").write_text(json.dumps(meta))
 
     def prepare(self, stage):
@@ -104,6 +108,34 @@ class ReceiptTests(unittest.TestCase):
                 files[str(path.relative_to(self.root))] = dict(data=base64.b64encode(data).decode(),
                                                               sha256=hashlib.sha256(data).hexdigest())
         return files
+
+    def test_profile_replay_is_unscored_and_bound_to_checks(self):
+        files = self.prepare(race.PROFILE)
+        summary = race.summarize(self.root, race.PROFILE)
+        self.assertEqual(summary["status"], "unscored")
+        self.assertNotIn("comparisons", summary)
+        self.assertEqual(summary["profile"]["step"], 21)
+        self.assertEqual(set(summary["profile"]["cells"]), set(race.CELLS))
+        self.assertEqual(len(files), 14)
+        with patch.object(pod, "OUT", self.dest):
+            pod.receive({"files": files}, race.PROFILE, "fixture")
+        with self.assertRaisesRegex(ValueError, "exclusive"):
+            race.summarize(self.root, race.SMOKE)
+        path = self.root / race.paths(race.PROFILE)[0]
+        trace = path / "timeline.json"
+        meta = json.loads((path / "run.json").read_text())
+        original = json.loads(trace.read_text())
+        trace.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "Unverified"):
+            race.summarize(self.root, race.PROFILE)
+        for change in ({"step": 20}, {"valid_targets": 3131}, {"input_positions": 4608},
+                       {"order_sha256": "b" * 64}, {"cell": "fixed-muon"}, {"private": "field"}):
+            with self.subTest(change=change):
+                trace.write_text(json.dumps(original | change))
+                meta["timeline_sha256"] = hashlib.sha256(trace.read_bytes()).hexdigest()
+                (path / "run.json").write_text(json.dumps(meta))
+                with self.assertRaises(ValueError):
+                    race.summarize(self.root, race.PROFILE)
 
     def test_full_replay_and_controller_transfer(self):
         files = self.prepare(race.FULL)
@@ -277,6 +309,8 @@ class LayoutTests(unittest.TestCase):
     def test_rate_and_profile_cannot_be_overridden(self):
         import train
         args = Namespace(arm="adamw", phase="speed-confirm", seed=789, layout="grouped", matrix_lr=None)
+        with self.assertRaisesRegex(ValueError, "unscored"):
+            train.run(Namespace(**vars(args), protocol="dense115m", profile_next=True))
         self.assertEqual(train.profile(args, race.CONFIG), (.000125, 1200))
         with self.assertRaises(ValueError):
             train.profile(args)
