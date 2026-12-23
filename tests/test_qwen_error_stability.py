@@ -16,6 +16,7 @@ except ModuleNotFoundError:
 else:
     with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "runpod/qwen"), *sys.path]):
         import error_stability as es
+        import label_audit as audit
         import stability_charts as charts
 
 
@@ -304,6 +305,68 @@ class HistoricalTests(unittest.TestCase):
             for name, original in self.csv.items():
                 with (out / (name + ".csv")).open(newline="") as handle:
                     self.assertEqual(len(list(csv.DictReader(handle))), len(original))
+
+
+@unittest.skipIf(np is None, "NumPy CPU tests")
+class LabelAuditTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        eps = {ep.name: ep for ep in es.endpoints(es.load())}
+        cls.fixed = eps["fixed_200_test"]
+        cls.timed = eps["separate_180s_test"]
+        cls.review = audit.read_review(cls.fixed)
+
+    def test_qualitative_review_and_separate_time_hits(self):
+        summary = audit.summarize(self.fixed, self.timed, self.review)
+        self.assertEqual(len(self.review), 32)
+        self.assertEqual(summary["single_first_read"], 19)
+        self.assertEqual(summary["linear_svc_hits"], 7)
+        self.assertEqual(summary["mixed_predictions"], [5597, 6185, 6756])
+        self.assertEqual(summary["separate_180s_hits"], [(4773, "adamw", 52), (5935, "muon", 53)])
+        counts = summary["by_class"]
+        self.assertEqual([[counts[c][g] for g in audit.GROUPS] for c in es.CLASSES],
+                         [[12, 3, 1], [0, 0, 0], [2, 9, 1], [1, 3, 0]])
+        self.assertEqual(sorted(i for i, r in self.review.items() if r["review"] == "model_probe"),
+                         [6185, 6682])
+        self.assertEqual(summary["paired_events"], 17408)
+        self.assertEqual({k: (v["rows"], v["net_correct"]) for k, v in summary["shared_label_bounds"].items()},
+                         {"original": (0, [75, 75]), "high_questions": (12, [75, 75]),
+                          "all_questions": (15, [72, 78]), "all_reviewed": (32, [71, 79])})
+
+    def test_shared_labels_against_direct_enumeration(self):
+        # One label per row, shared across both arms and seeds, including the original.
+        truth = np.array([0, 0, 1, 2])
+        predictions = np.array([[[1, 2, 1, 3], [2, 2, 0, 2]],
+                                [[2, 2, 3, 3], [1, 1, 3, 2]]])
+        mask = np.array([True, True, True, False])
+        nets = []
+        for labels in itertools.product(range(4), repeat=3):
+            y = truth.copy()
+            y[mask] = labels
+            a, m = (predictions == y).sum(axis=(0, 2))
+            nets.append(m - a)
+        self.assertEqual(audit.accuracy_bounds(predictions, truth, mask), [min(nets), max(nets)])
+        np.testing.assert_array_equal(truth, [0, 0, 1, 2])
+
+    def test_review_is_keyed_and_rejects_drift(self):
+        lines = audit.REVIEW.read_text(encoding="utf-8").splitlines()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "review.csv"
+            path.write_text("\n".join([lines[0], *reversed(lines[1:])]), encoding="utf-8")
+            self.assertEqual(audit.read_review(self.fixed, path), self.review)
+            wrong_label = lines.copy()
+            wrong_label[1] = wrong_label[1].replace("," + lines[1].split(",")[1] + ",", ",Sports,", 1)
+            for bad in (lines[:-1], lines + [lines[-1]], wrong_label):
+                path.write_text("\n".join(bad), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    audit.read_review(self.fixed, path)
+
+    def test_news_checksum_and_normalization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "train.csv").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                audit.read_news(Path(tmp), "train")
+        self.assertEqual(audit.tokens(r"Poet #39;s WORK\in space."), audit.tokens("poet's work in SPACE"))
 
 
 if __name__ == "__main__":
