@@ -1,0 +1,53 @@
+{
+  "stage": "cpu-graph-115m",
+  "status": "unscored",
+  "cuda_graph_verified": false,
+  "max_loss_error": 0.0,
+  "max_relative_gradient_error": 0.0,
+  "cells": {
+    "native": {
+      "probes": 4,
+      "eval_ce": 7.765387764413848,
+      "final_sha256": "9c7d26d3f53ec954633124af2e3e43e1326103872e30a608689c24e30e3ec363"
+    },
+    "hoisted": {
+      "probes": 4,
+      "eval_ce": 7.765387764413848,
+      "final_sha256": "9c7d26d3f53ec954633124af2e3e43e1326103872e30a608689c24e30e3ec363"
+    },
+    "static": {
+      "probes": 4,
+      "eval_ce": 7.765387764413848,
+      "final_sha256": "9c7d26d3f53ec954633124af2e3e43e1326103872e30a608689c24e30e3ec363"
+    }
+  },
+  "versions": {
+    "python": "3.12.16",
+    "torch": "2.9.0+cpu",
+    "cuda": null,
+    "transformers": "5.10.1",
+    "numpy": "2.2.6"
+  },
+  "manifest_sha256": "c4d5c0372a5e84239af5e0e11d71f2fbc172520540504802523d7e6cd4b4a3dd",
+  "order_sha256": "2380969777be7d6bf549843c42f91710ad75975e2acdac5d3a69786fa5698f4b",
+  "full_width": {
+    "kind": "synthetic-cpu-fp32",
+    "parameters": 115533888,
+    "valid_targets": 3497,
+    "grouped_targets": 3497,
+    "fixed_positions": 8192,
+    "grouped_positions": 4448,
+    "fixed_ce": 8.913134574890137,
+    "grouped_ce": 8.913134425878525,
+    "relative_gradient_l2_error": 6.289331491527876e-07,
+    "max_abs_gradient_error": 3.5390257835388184e-08,
+    "static_ce": 8.913134574890137,
+    "static_gradients_identical": true,
+    "static_micro_targets": [
+      844,
+      824,
+      927,
+      902
+    ]
+  }
+}

@@ -38,8 +38,12 @@ jobs:
         run: |
           python run.py --stage cpu-profile-115m --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-profile"
           python -S speedrun.py "$RUNNER_TEMP/mm-profile" --stage cpu-profile-115m
+      - name: Compare native, hoisted and static training on CPU and verify the receipts
+        run: |
+          python run.py --stage cpu-graph-115m --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-speedrun/graph"
+          python -S speedrun_graph.py "$RUNNER_TEMP/mm-speedrun/graph" --stage cpu-graph-115m
       - name: Check full-width loss and gradients before clipping
-        run: python speedrun_parity.py --cache "$RUNNER_TEMP/mm-fixture" > "$RUNNER_TEMP/mm-speedrun/parity.json"
+        run: python speedrun_parity.py --include-static --cache "$RUNNER_TEMP/mm-fixture" > "$RUNNER_TEMP/mm-speedrun/parity.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: minimind-speedrun-cpu

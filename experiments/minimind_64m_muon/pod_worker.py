@@ -12,6 +12,7 @@ import sys
 import threading
 
 import speedrun
+import speedrun_graph
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path("/tmp/minimind-job")
@@ -43,6 +44,18 @@ def completed_files(root, offset):
     return dict(completed=count, offset=offset, pending=files)
 
 
+def graph_failure(out, exc):
+    """Only return a bounded hint and the count of completed cells, never worker text."""
+    tail = (getattr(exc, "stderr", None) or b"")[-16384:].lower()
+    hints = ((b"out of memory", "memory"), (b"acc.capture()", "capture"),
+             (b"self.graph.replay()", "replay"), (b"gradient comparison", "parity"),
+             (b"validation loss drift", "validation"), (b"sigkill", "killed"))
+    hint = next((label for match, label in hints if match in tail), "unknown")
+    paths = speedrun_graph.paths(speedrun_graph.GPU)
+    completed = next((i for i, name in enumerate(paths) if not (out / name).is_file()), len(paths))
+    return dict(completed=completed, hint=hint)
+
+
 def work():
     global RESULT
     stage = "dependencies"
@@ -57,7 +70,8 @@ def work():
         stage = os.environ["MINIMIND_STAGE"]
         RESULT = {"status": "running", "stage": stage}
         subprocess.run([sys.executable, str(HERE / "run.py"), "--stage", stage,
-                        "--cache", str(cache), "--output", str(out)], check=True)
+                        "--cache", str(cache), "--output", str(out)], check=True,
+                       stderr=subprocess.PIPE if stage == speedrun_graph.GPU else None)
         files = {}
         total = 0
         for path in [cache / "manifest.json", *sorted(out.rglob("*"))]:
@@ -71,7 +85,8 @@ def work():
             files[name] = dict(sha256=hashlib.sha256(data).hexdigest(), data=base64.b64encode(data).decode())
         RESULT = dict(status="passed", stage=stage, files=files)
     except Exception as exc:
-        RESULT = dict(status="failed", stage=stage, error=type(exc).__name__)
+        detail = graph_failure(ROOT / "results", exc) if stage == speedrun_graph.GPU else {}
+        RESULT = dict(status="failed", stage=stage, error=type(exc).__name__, **detail)
         raise
 
 

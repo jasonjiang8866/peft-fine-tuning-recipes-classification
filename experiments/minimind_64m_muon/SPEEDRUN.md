@@ -42,7 +42,20 @@ from the repository root to check the curves and CSV. For a full replay
 of the original Actions archive, check its SHA-256 against the report,
 then use the recorded source revision and the replay command below.
 
-## Next experiment · where does one update spend its time?
+## Next experiment · CUDA Graph replay
+
+[Run 02 timing diagnosis](../../docs/MiniMind-115M-Run02-Diagnosis.html) ·
+[Interactive profile and experiment guide](../../docs/MiniMind-115M-Graph.html) ·
+[Protocol, controls and replay commands](GRAPH.md)
+
+On the [RTX 4090 profile](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/51050174136),
+grouping removed 46.52% of input positions over 20 updates. The Muon
+CUDA event windows on updates 5–20 shortened by only 0.27%. Test native
+execution, a dense path with the RoPE check hoisted, static buffers and
+forward/backward graph replay. Compare whole updates on fixed Muon.
+This diagnostic cannot change the time-to-target score.
+
+## Profile · where does one update spend its time?
 
 Use fixed Muon as the reference for investigating length grouping. Include
 both AdamW layouts to see whether the pattern depends on the optimizer.

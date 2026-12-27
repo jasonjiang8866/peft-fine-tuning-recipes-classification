@@ -30,6 +30,7 @@ h3{font-size:clamp(20px,2.4vw,27px);letter-spacing:-.035em;line-height:1.35}
 .bar .cap{color:var(--muted);letter-spacing:.055em}
 .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 .card{display:flex;flex-direction:column;padding:24px 26px 21px;gap:12px;background:var(--white);text-decoration:none;color:inherit;border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 15px #182e3504}
+.card.wide{grid-column:1/-1}
 .card:hover{border-color:var(--green);box-shadow:0 6px 19px #17352f0c}
 .card>p{font-size:15px;color:var(--muted)}
 .byline{font-size:13px}
@@ -95,6 +96,20 @@ footer{margin-top:32px;border-top:1px solid var(--line);padding:20px 0 39px;font
 </div>
 <div class="aside"><b>怎样跨规模比较</b><span>条形显示各自目标下的达标训练时间中位数，节时比例按种子配对后取中位数。统一到 CE 4.26499 时，115M 节时 41.65%。两轮使用不同机房的显卡，绝对时间差不能单独归因于模型深度。</span></div>
 <div class="cards">
+<a class="card" href="MiniMind-115M-Run02-Diagnosis.html">
+<div class="byline"><small>RUN 02　/　耗时拆解</small><span class="badge">四种子配对</span></div>
+<h3>分组少算近一半，为何达标反而更慢？</h3>
+<div class="stat"><b>+1.99%</b><span>分组相对固定 Muon 的达标耗时</span></div>
+<p>按种子检查第 520 步前后的差异，拆开内核、提交、传输和未归因时间。</p>
+<div class="bottom"><span>完整曲线 · CSV 导出</span><strong>查看诊断 →</strong></div>
+</a>
+<a class="card" href="MiniMind-115M-Graph.html">
+<div class="byline"><small>115M SPEEDRUN　/　GPU 时间线</small><span class="badge">诊断 · 不计分</span></div>
+<h3>为什么输入位置少了近一半，单步却几乎没变？</h3>
+<div class="stat"><b>0.27%</b><span>Muon 第 5–20 步平均节时</span></div>
+<p>对照两种排法的设备活动，查看第 21 步的时间线和下一轮 CUDA Graph 实验设计。可离线读取实验摘要。</p>
+<div class="bottom"><span>4 组实测 · 5 毫秒窗口</span><strong>检查 GPU 时间线 →</strong></div>
+</a>
 <a class="card" href="MiniMind-Speedrun-115M-Run02.html">
 <div class="byline"><small>RUN 02　/　115M SPEEDRUN</small><span class="badge">20 条轨迹 · 全部完成</span></div>
 <h3>减少填充能让 Muon 更快达标吗？</h3>
