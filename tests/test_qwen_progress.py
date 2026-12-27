@@ -13,7 +13,8 @@ from runpod.validate import ROOT, write_json
 
 with patch.object(sys, "path", [str(ROOT / "runpod/qwen"), *sys.path]):
     from runpod.qwen import controller, worker
-    from profiles import EQUAL_TIME, MATCHED_FIXED, SCREEN_RATES, profile, select_rate, sweep_profile
+    from profiles import (DUAL, DUAL_REPLICATION, EQUAL_TIME, MATCHED_FIXED, SCREEN_RATES,
+                          profile, select_rate, stages_for, sweep_profile)
 
 
 class CleanupTests(unittest.TestCase):
@@ -134,6 +135,10 @@ class QwenProgressTests(unittest.TestCase):
         self.assertEqual(fits["estimated_work_seconds"], 3500)
         self.assertTrue(fits["passed"])
         self.assertFalse(work_window(REFERENCE_MS, 4, 101, 3600)["passed"])
+        # Eight extra validation passes for the snapshots need 720 more seconds.
+        dual = work_window(REFERENCE_MS, 4, 100, 4319, second_evaluation=True)
+        self.assertEqual(dual["estimated_work_seconds"], 4220)
+        self.assertFalse(dual["passed"])
         slower = dict(REFERENCE_MS, muon=REFERENCE_MS["muon"] * 1.4)
         self.assertFalse(work_window(slower, 4, 100, 3600)["passed"])
         for bad in ({}, dict(REFERENCE_MS, adamw=-1), dict(REFERENCE_MS, muon=float("nan"))):
@@ -277,12 +282,29 @@ class QwenProgressTests(unittest.TestCase):
         self.assertEqual(order(MATCHED_FIXED), order(EQUAL_TIME))
         self.assertEqual(order(EQUAL_TIME), [(s, m) for s in (51, 52, 53, 54)
                          for m in (("muon", "adamw") if s % 2 else ("adamw", "muon"))])
+        self.assertEqual(order(DUAL_REPLICATION), [(s, m) for s in range(59, 63)
+                         for m in (("muon", "adamw") if s % 2 else ("adamw", "muon"))])
+
+    def test_replication_changes_only_the_four_seeds(self):
+        original = profile("performance", DUAL)
+        self.assertEqual(original["seeds"], [55, 56, 57, 58])
+        self.assertEqual((original["snapshot_seconds"], original["max_steps"], original["skip_steps"]),
+                         (180, 200, 0))
+        self.assertEqual(profile("performance", DUAL_REPLICATION), dict(original, seeds=[59, 60, 61, 62]))
+        self.assertEqual(stages_for(DUAL_REPLICATION), ("smoke", "performance"))
+        self.assertIn(DUAL_REPLICATION, validate.DUAL_SCOPES)
+        self.assertIn(DUAL_REPLICATION, controller.PROBED_SCOPES)
+        self.assertIn(DUAL_REPLICATION, worker.WEIGHT_SCOPES)
+        workflow = (ROOT / ".github/workflows/qwen-gpu.yml").read_text()
+        self.assertIn(DUAL_REPLICATION, next(line for line in workflow.splitlines() if "options:" in line))
+        self.assertIn(f"inputs.scope == '{DUAL_REPLICATION}' && 85", workflow)
+        self.assertIn(f"inputs.scope == '{DUAL_REPLICATION}'", workflow.split("path: qwen-evidence/")[1])
 
     def test_matched_budget_scopes(self):
         timed = profile("performance", EQUAL_TIME)
         self.assertEqual(timed.pop("step_budget_seconds"), 180)
         self.assertEqual(profile("performance", MATCHED_FIXED), timed)
-        for scope in (MATCHED_FIXED, EQUAL_TIME):
+        for scope in (MATCHED_FIXED, EQUAL_TIME, DUAL, DUAL_REPLICATION):
             self.assertEqual(profile("smoke", scope), profile("smoke", "2b-all"))
             self.assertEqual(controller.allocation_minutes(3, .89, scope), 85)
             self.assertEqual(controller.allocation_minutes(3, 2, scope), 55)
