@@ -9,15 +9,17 @@ QWEN_TEXT_MODELS = {"Qwen/Qwen3.5-0.8B", TWO_B}
 EQUAL_TIME = "2b-equal-time-180s"
 MATCHED_FIXED = "2b-matched-200-steps"
 DUAL = "2b-dual-180s-200-steps"
+DUAL_REPLICATION = "2b-dual-seeds-59-62"
+DUAL_SCOPES = (DUAL, DUAL_REPLICATION)
 TRANSFER = "2b-transfer-smoke"
-WEIGHT_SCOPES = (DUAL, TRANSFER)
-PROBED_SCOPES = (MATCHED_FIXED, DUAL)
+WEIGHT_SCOPES = (*DUAL_SCOPES, TRANSFER)
+PROBED_SCOPES = (MATCHED_FIXED, *DUAL_SCOPES)
 BUDGET_SEEDS = (51, 52, 53, 54)
 CONFIRMATION_SEEDS = {"2b-seeds-45-47": [45, 46, 47], "2b-seeds-48-50": [48, 49, 50]}
 TWO_B_SEEDS = {"2b-smoke": [42], "2b-seed-42": [42], "2b-seed-43": [43],
                "2b-seed-44": [44], "2b-all": [42, 43, 44], **CONFIRMATION_SEEDS,
                EQUAL_TIME: list(BUDGET_SEEDS), MATCHED_FIXED: list(BUDGET_SEEDS),
-               DUAL: [55, 56, 57, 58], TRANSFER: [42]}
+               DUAL: [55, 56, 57, 58], DUAL_REPLICATION: [59, 60, 61, 62], TRANSFER: [42]}
 
 
 def stages_for(scope):
@@ -48,7 +50,7 @@ def profile(stage, scope):
             seeds = TWO_B_SEEDS[scope]
             cfg.update(seeds=seeds, muon_first=bool(seeds[0] % 2), eval_splits=["validation", "test"],
                        save_predictions=True)
-            if scope == DUAL:
+            if scope in DUAL_SCOPES:
                 cfg["snapshot_seconds"] = 180
             if scope in (EQUAL_TIME, *PROBED_SCOPES):
                 cfg["skip_steps"] = 0

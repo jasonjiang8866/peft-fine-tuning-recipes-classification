@@ -23,8 +23,9 @@ class PairedReportTests(unittest.TestCase):
         self.addCleanup(verifier.stop)
 
     def batch(self, scope, commit="a", hashes=None, missing_arm=False, below_target=None,
-              runtime="2.9", recipe=None):
+              runtime="2.9", recipe=None, coincident=None):
         files = {}
+        snapshots = {}
 
         def add(path, value):
             files["performance/" + path] = {"text": json.dumps(value)}
@@ -58,20 +59,34 @@ class PairedReportTests(unittest.TestCase):
                                train_wall_seconds=201)
                     if mode == "muon":
                         scores["eval_f1"] += {51: .02, 52: 0, 53: -.01, 54: .03}[seed]
-                if scope == paired.DUAL:
+                if scope in paired.DUAL_SCOPES:
                     missed = (seed, mode) == below_target
-                    row.update(global_steps=200, step_time_ms=[{"ms": 1000}] * 200, train_wall_seconds=201,
+                    ms = 895 if missed else 900 if (seed, mode) == coincident else 1000
+                    step = None if missed else 200 if ms == 900 else 180
+                    row.update(global_steps=200, step_time_ms=[{"ms": ms}] * 200, train_wall_seconds=201,
                                timed_snapshot={"step": None, "elapsed_seconds": 179} if missed else
-                               {"step": 180, "elapsed_seconds": 180, "validation": scores})
+                               {"step": step, "elapsed_seconds": 180, "validation": scores})
+                    row["snapshot_sha256"] = {}
+                    for n in {200, step} - {None}:
+                        name = f"{mode}-{seed}/step-{n}.safetensors"
+                        snapshots[name] = name.encode()
+                        row["snapshot_sha256"][str(n)] = hashlib.sha256(snapshots[name]).hexdigest()
                 add(f"{mode}-{seed}/result.json", row)
                 runs.append({"seed": seed, "mode": mode})
         add("summary.json", {"runs": runs})
         path = self.root / (scope + ".zip")
         with ZipFile(path, "w") as archive:
             archive.writestr("allocation.json", json.dumps(dict(scope=scope, gpu=gpu, image=paired.IMAGE,
-                                                                sha=commit, pod_id="pod")))
+                                                                sha=commit, pod_id="pod", owner="qwen35-123")))
             archive.writestr("worker.json", json.dumps({"status": "passed", "files": files}))
-            archive.writestr("cleanup.json", json.dumps({"absent": True}))
+            archive.writestr("cleanup.json", json.dumps(dict(absent=True, pod_id="pod", name="qwen35-123",
+                                                            successive_absent_reads=2)))
+            if scope == paired.DUAL_REPLICATION:
+                digests = {name: hashlib.sha256(data).hexdigest() for name, data in snapshots.items()}
+                archive.writestr("weight-downloads.json", json.dumps(dict(scope=scope, sha256=digests)))
+                with ZipFile(self.root / "weights.zip", "w") as weights:
+                    for name, data in snapshots.items():
+                        weights.writestr(name, data)
         return path
 
     def test_equal_time_report_requires_all_eight_targets(self):
@@ -97,6 +112,53 @@ class PairedReportTests(unittest.TestCase):
                 self.assertTrue(result["timed_quality_first_muon"])
                 for endpoint in result["timed_leave_one_out_range_pp"]:
                     self.assertAlmostEqual(endpoint, 1.)
+
+    def test_replication_is_separate_and_requires_every_actual_snapshot(self):
+        weights = self.root / "weights.zip"
+        for opts, count, complete in (({}, 16, True), ({"coincident": (60, "adamw")}, 15, True),
+                                     ({"below_target": (61, "muon")}, 15, False)):
+            evidence = self.batch(paired.DUAL_REPLICATION, **opts)
+            result = paired.report("dual-replication", [evidence, weights])
+            with ZipFile(weights) as archive:
+                self.assertEqual(len(archive.namelist()), count)
+            self.assertEqual(result["weights_sha256"], hashlib.sha256(weights.read_bytes()).hexdigest())
+            self.assertEqual([p["seed"] for p in result["pairs"]], [59, 60, 61, 62])
+            self.assertEqual(result["fixed_muon_wins"], 4)
+            self.assertAlmostEqual(result["fixed_mean_gap_pp"], 1.)
+            self.assertEqual("timed_mean_gap_pp" in result, complete)
+            self.assertEqual("timed_quality_first_muon" in result, complete)
+        with self.assertRaisesRegex(ValueError, "scope"):
+            paired.report("dual-endpoints", [evidence])
+        with self.assertRaisesRegex(ValueError, "scope"):
+            paired.report("dual-replication", [self.batch(paired.DUAL), weights])
+        with self.assertRaisesRegex(ValueError, "weights ZIP"):
+            paired.report("dual-replication", [evidence])
+
+    def test_replication_rejects_bad_weight_bytes_receipts_and_cleanup(self):
+        evidence = self.batch(paired.DUAL_REPLICATION)
+        weights = self.root / "weights.zip"
+        with ZipFile(weights) as archive:
+            members = {n: archive.read(n) for n in archive.namelist()}
+        bad = self.root / "invalid.zip"
+        first = next(iter(members))
+        for changes, error in (({first: b"corrupt"}, "checksum"), ({first: None}, "Missing"),
+                               ({"muon-55/step-200.safetensors": b"extra"}, "extra")):
+            with ZipFile(bad, "w") as archive:
+                for name, data in (members | changes).items():
+                    if data is not None:
+                        archive.writestr(name, data)
+            with self.assertRaisesRegex(ValueError, error):
+                paired.report("dual-replication", [evidence, bad])
+        for name, fields, error in (("cleanup.json", {"successive_absent_reads": 1}, "cleanup"),
+                                    ("cleanup.json", {"pod_id": "other"}, "cleanup"),
+                                    ("weight-downloads.json", {"scope": paired.DUAL}, "receipt"),
+                                    ("weight-downloads.json", {"sha256": {}}, "receipt")):
+            with ZipFile(evidence) as src, ZipFile(bad, "w") as dst:
+                for key in src.namelist():
+                    data = json.loads(src.read(key))
+                    dst.writestr(key, json.dumps(data | fields if key == name else data))
+            with self.assertRaisesRegex(ValueError, error):
+                paired.report("dual-replication", [bad, weights])
 
     def test_confirmation_in_reverse_upload_order(self):
         a, b = [self.batch(scope) for scope in paired.CONFIRMATION_SEEDS]
