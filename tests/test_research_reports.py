@@ -1,12 +1,14 @@
 """Consistency checks for the public, self-contained HTML snapshots."""
 
 import csv
+import hashlib
 from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
 from statistics import mean, median
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,6 +110,55 @@ class ResearchReports(unittest.TestCase):
         self.assertTrue(parity["static_gradients_identical"])
         self.assertNotIn("timings", data)
         self.assertNotIn("comparisons", data)
+
+    def test_graph_cpu_download_matches_public_records(self):
+        page = DOCS / "MiniMind-115M-Graph.html"
+        link = "evidence/MiniMind-115M-Graph-CPU.zip"
+        self.assertIn(link, Links(page).local)
+        records = {"2026-12-23/graph.json": "graph-115m-cpu-20261223.json",
+                   "2026-12-26/graph.json": "graph-115m-cpu.json"}
+        hashes = []
+        with zipfile.ZipFile(DOCS / link) as z:
+            self.assertCountEqual(z.namelist(), [*records, "SHA256SUMS"])
+            self.assertFalse(z.comment)
+            for item in z.infolist():
+                self.assertFalse(item.extra or item.comment)
+                self.assertLess(item.file_size, 16_384)
+            for name, filename in records.items():
+                raw = (RESULTS / filename).read_bytes()
+                self.assertEqual(z.read(name), raw)
+                hashes.append(f"{hashlib.sha256(raw).hexdigest()}  {name}\n")
+                self.assertNotRegex(raw.lower(), rb"git_sha|gpu_uuid|pod_id|api_key|secret|token|https?://|/home/|/workspace/|@")
+                data = json.loads(raw)
+                self.assertEqual((data["stage"], data["status"]), ("cpu-graph-115m", "unscored"))
+                self.assertIs(data["cuda_graph_verified"], False)
+                self.assertFalse({"timings", "comparisons", "score_pct"} & data.keys())
+                cells = data["cells"]
+                self.assertEqual(set(cells), {"native", "hoisted", "static"})
+                self.assertEqual(len({c["final_sha256"] for c in cells.values()}), 1)
+                self.assertEqual(len({c["eval_ce"] for c in cells.values()}), 1)
+                self.assertIn(f'{cells["native"]["eval_ce"]:.6f}', page.read_text(encoding="utf-8"))
+                parity = data["full_width"]
+                self.assertEqual(sum(parity["static_micro_targets"]), 3497)
+                self.assertEqual(parity["static_ce"], parity["fixed_ce"])
+                self.assertIs(parity["static_gradients_identical"], True)
+            self.assertEqual(z.read("SHA256SUMS"), "".join(hashes).encode())
+
+    def test_first_graph_cpu_probes_reproduce_errors(self):
+        data = json.loads((RESULTS / "graph-115m-cpu-20261223.json").read_bytes())
+        self.assertEqual(data["micro_targets"], [[56, 44], [59, 38], [49, 53]])
+        probes = data["probe_measurements"]
+        self.assertEqual(probes.keys(), data["cells"].keys())
+        for mode, rows in probes.items():
+            self.assertEqual([p["batch"] for p in rows], [0, 1, 0, 0])
+            self.assertEqual(len(rows), data["cells"][mode]["probes"])
+            for p in rows:
+                self.assertEqual(set(p), {"batch", "native_ce", "candidate_ce", "native_l2", "delta_l2", "parameters"})
+                self.assertEqual(p["parameters"], 115_533_888)
+                self.assertGreater(p["native_l2"], 0)
+                self.assertEqual(p["candidate_ce"], p["native_ce"])
+                self.assertEqual(p["delta_l2"], 0)
+        self.assertEqual((data["max_loss_error"], data["max_relative_gradient_error"]), (0, 0))
 
     def test_speedrun_profile_intervals(self):
         page = DOCS / "MiniMind-115M-Graph.html"

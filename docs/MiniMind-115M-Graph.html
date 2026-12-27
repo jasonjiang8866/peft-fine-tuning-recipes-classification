@@ -82,6 +82,9 @@ input[type=range]{margin:10px 0 0;width:100%;accent-color:var(--amber);cursor:ew
 .rules li{display:grid;grid-template-columns:135px 1fr;border-top:1px solid var(--line);padding:14px 0;gap:14px;font-size:15px}
 .rules li strong{color:var(--sea)}
 .upload{position:relative;display:inline-block;color:white;background:var(--sea);overflow:hidden;vertical-align:middle}
+.archive{background:#fffef9;border:1px solid var(--sea);color:var(--sea);text-decoration:none}
+.archive:hover{text-decoration:underline}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 input[type=file]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 #preview{margin-top:16px;font-size:15px}
 #preview b{font-family:var(--mono)}
@@ -150,7 +153,7 @@ section{padding:24px 0}.trace{padding:23px 15px}.stats{gap:7px}.stats span{font-
 <button data-mode="3" aria-pressed="true"><span>D / GRAPH</span>CUDA 回放</button>
 </div>
 <div class="detail" aria-live="polite"><h3 id="modeTitle"></h3><p id="modeText"></p><div class="mono" id="compare"></div></div>
-<div class="finding"><b>12 / 12</b><p><strong>CPU 对照已通过。</strong> 在 4 × 32 合成样本上，A、B、C 各做 4 次检查，损失和梯度都与原版一致。12 月 26 日复测，三步后验证交叉熵均为 7.765388，同轮最终权重哈希一致。16 × 512 全宽检查中，原版和静态组的 3,497 个目标对应的加权损失及全部裁剪前梯度完全一致。D 组仍需真卡。</p></div>
+<div class="finding"><b>12 / 12</b><p><strong>两次 CPU 对照各通过 12 项检查。</strong> 在 4 × 32 合成样本上，三步后验证交叉熵为 7.765384（12 月 23 日）和 7.765388（12 月 26 日）。同一轮的 A、B、C 三组最终权重哈希一致，两轮之间有差异。两次 16 × 512 全宽检查均覆盖 3,497 个有效目标，原版和静态组的损失及裁剪前梯度逐项相同。D 组仍需真卡。</p></div>
 <ul class="rules">
 <li><strong>同一条训练轨迹</strong><span>每次从相同权重开始，使用同一批文档和学习率。固定 16 × 512，每次更新累积 4 个微批次。每组都在四个执行位置各运行一次，重复的是同一个种子。</span></li>
 <li><strong>先验证计算</strong><span>在相同权重下依次输入第一批、第二批、第一批，逐次核对交叉熵和 115,533,888 个参数的裁剪前梯度。训练结束后再测第一批，检查回放是否读取更新后的权重。</span></li>
@@ -159,15 +162,16 @@ section{padding:24px 0}.trace{padding:23px 15px}.stats{gap:7px}.stats span{font-
 </section>
 <section>
 <div class="head"><div><div class="stepno">04　/　离线复核</div><h2>查看本地实验摘要</h2></div>
-<label class="upload">打开 graph.json<input id="load" type="file" accept=".json,application/json"></label></div>
-<p class="note">只在本机读取。请先用同版本的校验脚本核对原始结果。这里仅预览摘要，不能验证硬件或文件来源。</p>
-<div id="preview" aria-live="polite">尚未载入结果。CPU 验收只显示数值误差。</div>
+<div class="actions"><a class="upload archive" href="evidence/MiniMind-115M-Graph-CPU.zip" download>下载 CPU 结果 ZIP ↓</a>
+<label class="upload">打开 graph.json<input id="load" type="file" accept=".json,application/json"></label></div></div>
+<p class="note">解压后，选择日期目录里的 graph.json。页面只在本机读取文件，不会上传。公开包附有 SHA256SUMS，可检查文件是否完整。摘要预览不能验证硬件或替代原始记录的校验。</p>
+<div id="preview" aria-live="polite">尚未载入结果。CPU 验收不提供 GPU 计时。</div>
 </section>
 <section>
 <details><summary>数据出处与复核方法</summary>
 <p><a href="https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/51050174136">RTX 4090 诊断记录 ↗</a>　·　<a href="https://github.com/jingyaogong/minimind/blob/96de8920ad12d888fb5c1c8ab4a42065f4c2ed98/model/model_minimind.py">MiniMind 源码 ↗</a>　·　<a href="https://docs.pytorch.org/docs/2.9/notes/cuda.html#constraints">PyTorch 2.9 捕获限制 ↗</a></p>
 <p>第 5–20 步取每组 16 次 CUDA 事件的均值。第 21 步根据各组时间线的设备活动区间求并集，再按 5 毫秒切分。两段数据分开计算。页面不包含原始设备或账户标识。</p>
-<p>新实验结果可用下列命令离线复核。CPU 结果请将最后一个参数换成 cpu-graph-115m。</p>
+<p>以下命令用于带原始记录的新实验目录。公开 ZIP 只含脱敏摘要和校验清单。CPU 原始记录请将最后一个参数换成 cpu-graph-115m。</p>
 <code>python -S speedrun_graph.py results --stage graph-115m</code>
 <p>上一轮原始压缩包 SHA-256</p><code id="digest"></code>
 </details>
@@ -251,8 +255,15 @@ $("load").onchange=async e=>{
     const errors=[r.max_loss_error,r.max_relative_gradient_error];
     if(r.status!=="unscored"||!errors.every(x=>Number.isFinite(x)&&x>=0))throw Error();
     const note="最大 CE 误差 "+errors[0].toExponential(2)+"，最大相对梯度误差 "+errors[1].toExponential(2)+"。";
-    if(r.stage==="cpu-graph-115m"&&r.cuda_graph_verified===false&&r.timings===null&&r.comparisons===null){
-      dest.textContent="CPU 数值验收 · "+note+"没有 CUDA 测量。";
+    if(r.stage==="cpu-graph-115m"&&r.cuda_graph_verified===false&&r.timings==null&&r.comparisons==null){
+      let fixture="";
+      if(r.cells!==undefined){
+        const arms=["native","hoisted","static"].map(mode=>r.cells[mode]);
+        if(arms.some(c=>!Number.isFinite(c.eval_ce)||c.eval_ce<=0||c.probes!==4)||
+           new Set(arms.map(c=>c.eval_ce)).size!==1||!Number.isSafeInteger(r.full_width.valid_targets))throw Error();
+        fixture="三组验证 CE "+fmt(arms[0].eval_ce,6)+"，全宽检查覆盖 "+r.full_width.valid_targets.toLocaleString("en-US")+" 个目标。";
+      }else if(r.timings!==null||r.comparisons!==null)throw Error();
+      dest.textContent="CPU 数值验收 · "+fixture+note+"没有 CUDA 测量。";
     }else if(r.stage==="graph-115m"&&r.cuda_graph_verified===true&&r.timings.length===4){
       const values=r.timings.map(block=>{
         const a=block.static.wall_ms, b=block.graph.wall_ms;

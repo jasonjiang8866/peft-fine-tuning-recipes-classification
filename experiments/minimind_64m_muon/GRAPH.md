@@ -82,13 +82,24 @@ zero buffers in place. The native and hoisted arms set gradients to None.
 
 ## Local CPU check
 
-[CPU validation record](results/graph-115m-cpu.json) · 2026-12-26
+[Download the CPU results ZIP](../../docs/evidence/MiniMind-115M-Graph-CPU.zip) ·
+[23 December 2026](results/graph-115m-cpu-20261223.json) ·
+[26 December 2026](results/graph-115m-cpu.json)
 
-The three eager processes on the 4 × 32 fixture ended at the same validation
-CE (7.765388). Across 12 probes the largest absolute CE difference and
-relative gradient error were both zero. The verifier now requires identical
-final weight hashes within a CPU run. An earlier environment produced
-7.765384 with a different hash. Cross-host bitwise equality is not assumed.
+The ZIP contains two dated `graph.json` files and `SHA256SUMS`. Each
+summary matches the corresponding JSON linked above byte for byte.
+After extraction, run `sha256sum -c SHA256SUMS` in the extracted directory
+and open either JSON in the [interactive report](../../docs/MiniMind-115M-Graph.html).
+The first snapshot includes the 12 numerical probe measurements and
+microbatch counts. The repeat retains its published aggregates. The
+public archive omits worker receipts, local Git identifiers, patches
+and logs. The replay command below requires the original run directory.
+
+The three eager processes on the 4 × 32 fixture agreed within each run.
+Validation CE was 7.765384 on 23 December and 7.765388 on 26 December.
+Across 12 probes per run the largest absolute CE difference and relative
+gradient error were both zero. Final weight hashes matched within each
+run and differed between runs. The verifier requires equality within a run.
 
 At full 16 × 512 width, the static and native paths had identical weighted
 CE (8.9131345749) and identical pre-clip gradients for all 115,533,888
