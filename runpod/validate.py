@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from runpod.qwen.host_speed import PROBE_STEP, smoke_speed, work_window
-from runpod.qwen.profiles import DUAL, PROBED_SCOPES, QWEN_TEXT_MODELS, TWO_B_SEEDS
+from runpod.qwen.profiles import DUAL_SCOPES, PROBED_SCOPES, QWEN_TEXT_MODELS, TWO_B_SEEDS
 from runpod.qwen.step_budget import first_crossing, step_budget_result
 
 
@@ -605,7 +605,7 @@ def suite(config, output):
                        for r in records}
             scope = os.environ["QWEN_SCOPE"]
             window = work_window(medians, len(TWO_B_SEEDS[scope]), time.time(), float(os.environ["QWEN_WORK_DEADLINE"]),
-                                 second_evaluation=scope == DUAL)
+                                 second_evaluation=scope in DUAL_SCOPES)
             write_json(output / "work-window.json", window)
             if not window["passed"]:
                 raise RuntimeError("Insufficient work time for eight matched arms after smoke")

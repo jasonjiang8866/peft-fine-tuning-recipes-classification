@@ -7,8 +7,10 @@ from pathlib import Path
 from statistics import mean
 from zipfile import BadZipFile, ZipFile
 
-from controller import IMAGE, verify
-from profiles import BUDGET_SEEDS, CONFIRMATION_SEEDS, DUAL, EQUAL_TIME, MATCHED_FIXED, TWO_B_SEEDS
+from controller import IMAGE, valid_id, verify
+from profiles import (BUDGET_SEEDS, CONFIRMATION_SEEDS, DUAL, DUAL_REPLICATION, DUAL_SCOPES,
+                      EQUAL_TIME, MATCHED_FIXED, TWO_B_SEEDS)
+from weight_archive import MAX_WEIGHT_BYTES, declared_weights
 
 # Identities from the accepted 2b-all artifact (Actions run 45059026463).
 DATA_SHA256 = {
@@ -25,19 +27,47 @@ EQUAL_TIME_SHA256 = "936eda725d88c2f26c0f4dd12f1be1e910959a025b917f82184e00fb285
 MODES = ("adamw", "muon")
 
 
-def read_batch(path, expected_scopes, *, matched_signatures=None):
+def verify_replication(archive, allocation, cleanup, worker, weights_path):
+    """Tie the downloaded weights and the removal receipt to this fresh batch."""
+    reads = cleanup.get("successive_absent_reads")
+    if (not valid_id(allocation["pod_id"]) or cleanup.get("pod_id") != allocation["pod_id"]
+            or not allocation["owner"] or cleanup.get("name") != allocation["owner"]
+            or type(reads) is not int or reads < 2):
+        raise ValueError("Missing or mismatched Pod cleanup evidence")
+    if weights_path is None or len(archive.namelist()) != len(set(archive.namelist())):
+        raise ValueError("Expected unambiguous evidence and a separate weight archive")
+    expected = declared_weights(worker["files"], DUAL_REPLICATION)
+    receipt = json.loads(archive.read("weight-downloads.json"))
+    if not expected or receipt != {"scope": DUAL_REPLICATION, "sha256": expected}:
+        raise ValueError("Weight receipt disagrees with the training records")
+    # Read members directly. The controller already verified the set of steps
+    # for each arm, including a missed target or a crossing exactly at step 200.
+    with ZipFile(weights_path) as weights:
+        if sorted(weights.namelist()) != sorted(expected):
+            raise ValueError("Missing, extra or duplicate endpoint weight files")
+        for name, digest in expected.items():
+            if not 0 < weights.getinfo(name).file_size <= MAX_WEIGHT_BYTES:
+                raise ValueError(f"Invalid endpoint weight size: {name}")
+            with weights.open(name) as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    raise ValueError(f"Endpoint weight checksum mismatch: {name}")
+
+
+def read_batch(path, expected_scopes, *, matched_signatures=None, weights_path=None):
     with ZipFile(path) as archive:
         allocation = json.loads(archive.read("allocation.json"))
         worker = json.loads(archive.read("worker.json"))
         cleanup = json.loads(archive.read("cleanup.json"))
-    scope = allocation["scope"]
-    if scope not in expected_scopes:
-        raise ValueError(f"{path}: unexpected or duplicate scope {scope}")
-    if worker["status"] != "passed" or cleanup["absent"] is not True:
-        raise ValueError(f"{path}: incomplete run or cleanup")
-    if allocation["gpu"] != "NVIDIA GeForce RTX 4090" or allocation["image"] != IMAGE:
-        raise ValueError(f"{path}: unexpected GPU or image")
-    verify(worker, allocation["sha"], allocation["pod_id"], scope)
+        scope = allocation["scope"]
+        if scope not in expected_scopes:
+            raise ValueError(f"{path}: unexpected or duplicate scope {scope}")
+        if worker["status"] != "passed" or cleanup["absent"] is not True:
+            raise ValueError(f"{path}: incomplete run or cleanup")
+        if allocation["gpu"] != "NVIDIA GeForce RTX 4090" or allocation["image"] != IMAGE:
+            raise ValueError(f"{path}: unexpected GPU or image")
+        verify(worker, allocation["sha"], allocation["pod_id"], scope)
+        if scope == DUAL_REPLICATION:
+            verify_replication(archive, allocation, cleanup, worker, weights_path)
     files = worker["files"]
 
     def read(name):
@@ -82,11 +112,11 @@ def read_batch(path, expected_scopes, *, matched_signatures=None):
                 "step_ms": timing,
                 "train_peak_gib": peak / 1024,
             }
-            if scope in (MATCHED_FIXED, DUAL):
+            if scope in (MATCHED_FIXED, *DUAL_SCOPES):
                 pair[mode].update(global_steps=row["global_steps"],
                                   step_seconds=math.fsum(s["ms"] for s in row["step_time_ms"]) / 1000,
                                   train_wall_seconds=row["train_wall_seconds"])
-            if scope == DUAL:
+            if scope in DUAL_SCOPES:
                 timed = row["timed_snapshot"]
                 pair[mode]["timed_step"] = timed["step"]
                 pair[mode]["timed_seconds"] = timed["elapsed_seconds"]
@@ -138,11 +168,16 @@ def matched_budgets(paths):
 
 
 def report(cohort, paths):
-    if cohort == "dual-endpoints":
-        if len(paths) != 1:
+    if cohort in ("dual-endpoints", "dual-replication"):
+        replication = cohort == "dual-replication"
+        if replication and len(paths) != 2:
+            raise ValueError("Expected seeds 59–62 evidence ZIP followed by endpoint weights ZIP")
+        if not replication and len(paths) != 1:
             raise ValueError("Expected one dual-endpoint evidence archive")
         signatures = set()
-        _, commit, pairs = read_batch(paths[0], {DUAL}, matched_signatures=signatures)
+        scope = DUAL_REPLICATION if replication else DUAL
+        _, commit, pairs = read_batch(paths[0], {scope}, matched_signatures=signatures,
+                                      weights_path=paths[1] if replication else None)
         if len(signatures) != 1:
             raise ValueError("Dual-endpoint training recipes or runtimes differ")
         gaps = []
@@ -154,6 +189,11 @@ def report(cohort, paths):
         fixed = [p["validation_delta_pp"] for p in pairs]
         result = {"cohort": cohort, "commit": commit, "pairs": pairs, "fixed_mean_gap_pp": mean(fixed),
                   "timed_complete_pairs": len(gaps), "timed_status": "incomplete"}
+        if replication:
+            result["fixed_muon_wins"] = sum(g > 0 for g in fixed)
+            for key, path in zip(("evidence_sha256", "weights_sha256"), paths):
+                with Path(path).open("rb") as stream:
+                    result[key] = hashlib.file_digest(stream, "sha256").hexdigest()
         if len(gaps) == len(pairs):
             loo = [mean(gaps[:i] + gaps[i+1:]) for i in range(len(gaps))]
             result.update(timed_status="complete", timed_mean_gap_pp=mean(gaps),
@@ -200,7 +240,8 @@ def report(cohort, paths):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cohort", choices=["baseline", "confirmation", "equal-time", "matched-budgets", "dual-endpoints"])
+    parser.add_argument("cohort", choices=["baseline", "confirmation", "equal-time", "matched-budgets",
+                                          "dual-endpoints", "dual-replication"])
     parser.add_argument("archives", type=Path, nargs="+")
     args = parser.parse_args()
     try:

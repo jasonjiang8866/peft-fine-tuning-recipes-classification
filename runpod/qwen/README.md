@@ -372,3 +372,45 @@ Download **qwen-optimizer-evidence** from the GPU run as `dual.zip` to reproduce
 ```sh
 python -S runpod/qwen/paired_report.py dual-endpoints dual.zip
 ```
+
+### Independent replication on seeds 59–62
+
+The [seed-42 transfer check](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/51233425271)
+retrieved four snapshots and reproduced 512 validation predictions on reload.
+That 12-step diagnostic contributes no observations to the optimizer comparison.
+
+The manual `2b-dual-seeds-59-62` scope repeats the seeds 55–58 protocol with four
+new training seeds. It keeps the model, LoRA targets, data, learning rates, timer,
+and 200-step schedule fixed. Seeds 59 and 61 start with Muon, 60 and 62 with
+AdamW. Both optimizers use the same 1,024 validation examples. Test scores
+are secondary and use only the final weights. Keep this batch separate from
+the frozen historical archive. It measures sensitivity to training randomness
+on the existing AG News subsets.
+
+The primary outcome is the mean paired validation weighted F1 difference in
+percentage points (Muon minus AdamW) at the first completed step reaching
+180 seconds. Require four complete pairs. Count the result as favoring Muon
+only if the mean and all four leave-one-seed-out means are positive. Report
+the 200-step comparison separately even if an arm misses the time target.
+Do not tune or replace seeds based on scores.
+
+This scope allows one manually confirmed RTX 4090 on main, up to USD 3 including
+USD 1 reserved for extras. The 85-minute work limit leaves five minutes for
+cleanup. The controller shortens the window when the quote requires it. After
+the speed and resume checks, the work estimate includes eight more validation
+passes (4,220 seconds total at reference speed). There is no automatic retry.
+
+Download both artifacts from the same run. Compare the archive digests printed
+by this command with GitHub's SHA-256 digests.
+
+```bash
+python -S runpod/qwen/paired_report.py dual-replication \
+  qwen-optimizer-evidence.zip qwen-endpoint-weights.zip
+```
+
+The CPU report checks the original data and row fingerprints, prediction metrics,
+step traces, execution order, removal receipt, and every downloaded file against
+the training and transfer manifests. Expect 16 files and 24,576 scored rows
+when all eight timed snapshots precede step 200. A crossing on the final step
+shares one file. A missed crossing has only the final file and no timed score.
+Partial archives are useful for diagnosis and cannot pass the full report.
