@@ -1,0 +1,33 @@
+row_id,true_class,review,confidence,first_read,alternate,linear_svc,train_refs,test_refs,rationale
+56,World,label_question,high,Business,,Business,79273:Business|71722:Business,,Tata's acquisition of NatSteel assets has a clear transaction and target. The train references are other deals only.
+355,World,label_question,high,Sports,,Sports,6292:Sports|6340:Sports|6375:Sports,,The ruling concerns an Olympic medal. Later coverage of the same lifter is Sports.
+582,Business,boundary,medium,Sci/Tech,,Sci/Tech,10668:Sci/Tech|9746:Business|9728:Sci/Tech,,A software release is also a company milestone. The same MOM 2005 launch appears in both sections.
+643,Business,boundary,high,World,Business,World,5514:World|7631:World,229:World,The blockade is political. Lost tourism bookings provide a business angle.
+719,World,label_question,high,Business,,Business,11910:Business|11927:Business|12262:Business,,The GDP revision has several Business parallels for the same US quarter and growth rate.
+1361,Business,boundary,high,Sci/Tech,Business,Business,21262:Sci/Tech|46592:Business|46685:Business,1332:Sci/Tech|2914:Business,The Netflix and TiVo download service is also a partnership. The description cuts off.
+1364,Sci/Tech,boundary,medium,Business,,Business,21732:Sci/Tech|21839:Sci/Tech|20158:Business,,"Hyundai's plant agreement reads as investment. Related Hyundai items use the industrial sector, while the Toyota comparison uses Business."
+1494,World,label_question,high,Sci/Tech,,Sci/Tech,28954:Sci/Tech|24329:Sci/Tech,1655:Sci/Tech,The central claim is an exoplanet observation. The international team is background.
+1533,World,label_question,high,Sports,,World,24444:Sports,1502:Sports|1540:Sports,The score and tournament identify a cricket match. Other reports on this fixture use Sports.
+2468,World,label_question,high,Sports,,Sports,39025:Sports|39099:Sports|36426:World,,The baseball score and home run lead. Train 39025 covers the same game while 36426 focuses on a religious observance.
+3115,Business,boundary,high,Sci/Tech,Business,Sci/Tech,49377:Sci/Tech|49454:Sci/Tech|49068:Business,,The unified mailbox is both a technical feature and a carrier strategy. Train 49377 shares the title.
+3280,Sci/Tech,boundary,medium,Business,,Sci/Tech,101233:Sci/Tech,,"The loss is financial, but the mobile taxi service also anchors a related Sci/Tech story."
+3563,World,label_question,high,Sports,,Sports,56621:Sports|56800:Sports,3584:Sports|3641:Sports,The obituary focuses on an MVP and his baseball career. Train 56621 has nearly the same description.
+3968,Business,label_question,medium,Sci/Tech,,Sci/Tech,63446:Sci/Tech|67043:Sci/Tech,,"The subject is spyware awareness. A company participates, but no operating results are reported."
+4102,World,label_question,high,Sci/Tech,,Sci/Tech,76356:Sci/Tech|73701:Sci/Tech,,Culturing ancient fungi describes a lab result. References are topic analogies only.
+4323,Sci/Tech,boundary,medium,Business,,Sci/Tech,69178:Sci/Tech|107447:Business,,The story reports earnings. Train 69178 uses the same title and also labels it by industry.
+4359,Business,label_question,medium,Sci/Tech,,Sci/Tech,64782:Sci/Tech|64022:Business|64156:World,4047:Sci/Tech|4000:Business,Desktop indexing creates a privacy risk. The normalized title appears under three train labels.
+4773,Business,boundary,high,Sci/Tech,Business,Sci/Tech,76043:Sci/Tech|76157:Sci/Tech|76478:Sci/Tech,4818:Sci/Tech,The corporate lawsuit concerns abuse of instant messaging. A near-copy is in Sci/Tech.
+4862,Business,boundary,high,Sci/Tech,Business,Sci/Tech,76060:Business|76025:Sci/Tech,4826:Sci/Tech,Free antivirus is a product feature and a pricing decision. Two train articles share a title but differ in class.
+5127,Sci/Tech,label_question,high,World,,World,80162:World|85299:World|80014:World,5041:World,The account of a Dutch filmmaker's killing gives a political motive and no technical subject.
+5379,World,boundary,high,Business,World,World,85772:Business|85780:Business,5380:Business,Cocoa prices and disrupted exports are tied to armed conflict. Test 5380 takes a market angle.
+5431,Business,boundary,high,Sci/Tech,Business,Business,86575:Sci/Tech|86905:Business,,The carrier's 3G launch describes new features. Train 86575 has the exact description under Sci/Tech.
+5479,Business,boundary,high,Business,Sci/Tech,Sci/Tech,88596:Sci/Tech|88995:Sci/Tech|89548:Sci/Tech,,The sales record supports Business. Coverage of the same game and revenue also uses Sci/Tech.
+5597,World,label_question,high,Business,,Business,88985:Business|89498:Business|88757:Sci/Tech,,Quarterly earnings and subscriber growth are central. Train 88985 covers the same results under Business.
+5935,World,boundary,high,World,Sci/Tech,Sci/Tech,93762:Sci/Tech,,Poetry broadcast into space spans culture and technology. Train 93762 matches both normalized fields.
+6001,Business,boundary,high,Business,Sci/Tech,Sci/Tech,94020:Business|93130:Business|93659:Business,5944:Sci/Tech,The Microsoft and SBC deal involves both industry competition and a new TV service. Test 5944 takes the technology angle.
+6089,World,label_question,high,Sports,,Sports,,,A footballer's club debut is the main event. No same-event training reference was identified.
+6185,Business,model_probe,medium,Business,Sports,Sports,95500:Business|95402:Business|95731:Business|94357:Sports,6049:Business|6050:Business|6064:Business|6072:Business,The ESPN heading may overshadow Nike succession. Train 94357 shares the generic heading only. The excerpt omits the CEO title.
+6682,World,model_probe,medium,World,Sci/Tech,Sci/Tech,104568:World,,The regulator is considering evidence for safety limits. Scientific terminology may overshadow policy. Train 104568 shares the description and label.
+6756,World,label_question,medium,Business,,World,,,The pharmacy closure points to operating conditions. The publisher suffix correlates strongly with World in train. No same-event reference was found.
+6973,World,boundary,high,World,Business,Business,109445:Business|109472:Business,6938:Business,The headline foregrounds the governor. Train 109445 leads with automakers and uses the same description.
+7539,World,label_question,high,Sci/Tech,,Sci/Tech,118935:Sci/Tech|118810:Sci/Tech,7491:Sci/Tech|7499:Sci/Tech,A scientific finding on Mars and its year-end recognition drive the story. Train 118935 shares the title.

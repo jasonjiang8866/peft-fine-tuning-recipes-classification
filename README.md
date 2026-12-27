@@ -17,6 +17,7 @@ The Chinese-language reports work offline after download.
 | [MiniMind 115M Speedrun · GPU timeline](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-115M-Graph.html) | Grouping removed 46.52% of input positions over 20 steps. Muon event time fell just 0.27% on steps 5–20. Explore the trace and the unscored CUDA Graph protocol. |
 | [Qwen3.5-2B error stability](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/Qwen-Error-Stability.html) | On 121 of 1,024 test rows the direction of the correctness change reversed across seeds. |
 | [AG News review](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/AG-News-32.html) | Both arms missed 32 rows on every seed. Inspect predictions, review notes and source row IDs. |
+| [AG News label sensitivity](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/AG-News-Sensitivity.html) | Inspect 15 scoring scenarios. Excluding the 32 persistent errors moves the weighted F1 gap from +0.426 to +0.444 pp. Both intervals include zero. |
 
 [Offline HTML files](docs/) · [115M measurements](experiments/minimind_64m_muon/DENSE115M.md#115m-result)
 
@@ -37,9 +38,11 @@ For seeds 55–58, the 180-second mean advantage remained positive when dropping
 
 At 200 steps the six-seed advantage stayed positive after dropping any one seed, and Muon took 6.81% longer per step. On seeds 51–54 at 180 seconds AdamW averaged 165 steps and Muon 153.25. Omitting seed 53 put AdamW ahead by 0.346 percentage points, so the equal-time result falls short of the same quality criterion. On the same four seeds at 200 steps, leaving one seed out gave a mean Muon advantage of +0.324 to +0.909 points. Mean step time was 910 ms for AdamW and 949 ms for Muon (+4.27%). The two budgets used separate RTX 4090 allocations. [Matched results and CPU reproduction](runpod/qwen/README.md#compare-both-training-budgets-on-seeds-5154)
 
-**Across all 17 fixed-step pairs (seeds 42–58), Muon gained 0.696 points on validation and 0.426 points on test.** It won 12/17 and 11/17 pairs respectively. Resampling both seed pairs and shared examples gave a 95% interval of −0.142 to +1.030 points for the test gap. These results describe the existing AG News subsets. The timed comparisons remain separate. [Replay 94,208 predictions offline and inspect class-level results](runpod/qwen/history/README.md)
+**Across all 17 fixed-step pairs (seeds 42–58), Muon gained 0.696 percentage points in validation weighted F1 and 0.426 points in test weighted F1.** It won 12/17 and 11/17 pairs respectively. Resampling both seed pairs and shared examples gave a 95% interval of −0.142 to +1.030 points for the test gap. These results describe the existing AG News subsets. The timed comparisons remain separate. [Replay 94,208 predictions offline and inspect class-level results](runpod/qwen/history/README.md)
 
-[Cross-seed error analysis](runpod/qwen/history/ERROR_STABILITY.md) · At 200 steps, switching optimizers changed correctness on 258 of 1,024 test examples. On 121 of them the direction reversed across seeds. Both optimizers missed 32 examples on every seed.
+[Cross-seed error analysis](runpod/qwen/history/ERROR_STABILITY.md) · At 200 steps, switching optimizers changed correctness on 258 of 1,024 test examples. On 121 of them the direction reversed across seeds. Both optimizers missed [32 examples on every seed](runpod/qwen/history/AG_NEWS_AUDIT.md). Only two of those rows can change the mean accuracy gap under a shared label per row.
+
+[Label sensitivity and cue probe](runpod/qwen/history/LABEL_SENSITIVITY.md) · A separate review of the 258 rows shows how Business and Sci/Tech judgments can change the point estimate. All 15 overall accuracy, macro F1 and weighted F1 intervals include zero. [Reproduce the report on CPU](experiments/ag_news_sensitivity/)
 
 [Fixed-step results and runs](runpod/qwen/README.md#2b-baseline-and-fresh-seed-confirmation) · [Equal-time results and CPU reproduction](runpod/qwen/README.md#equal-training-time-on-qwen35-2b) · [Equal-time GPU run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962)
 

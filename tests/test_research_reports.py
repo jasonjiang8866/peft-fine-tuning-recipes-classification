@@ -1,11 +1,12 @@
 """Consistency checks for the public, self-contained HTML snapshots."""
 
 import csv
-import hashlib
+from hashlib import sha256
 from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
+import runpy
 from statistics import mean, median
 import unittest
 import zipfile
@@ -127,7 +128,7 @@ class ResearchReports(unittest.TestCase):
             for name, filename in records.items():
                 raw = (RESULTS / filename).read_bytes()
                 self.assertEqual(z.read(name), raw)
-                hashes.append(f"{hashlib.sha256(raw).hexdigest()}  {name}\n")
+                hashes.append(f"{sha256(raw).hexdigest()}  {name}\n")
                 self.assertNotRegex(raw.lower(), rb"git_sha|gpu_uuid|pod_id|api_key|secret|token|https?://|/home/|/workspace/|@")
                 data = json.loads(raw)
                 self.assertEqual((data["stage"], data["status"]), ("cpu-graph-115m", "unscored"))
@@ -183,6 +184,64 @@ class ResearchReports(unittest.TestCase):
         self.assertEqual(a["active_ns"] - b["active_ns"], 47_462_918)
         self.assertEqual(b["uncovered_ns"] - a["uncovered_ns"], 39_507_606)
         self.assertNotRegex(page.read_text(), r"gpu_uuid|pod_id|RUNPOD_API_KEY|GPU-[0-9a-f]{8}")
+
+    def test_ag_news_sensitivity_snapshot(self):
+        package = ROOT / "experiments/ag_news_sensitivity"
+        renderer = runpy.run_path(str(package / "make_report.py"))
+        text = (DOCS / "AG-News-Sensitivity.html").read_text(encoding="utf-8")
+        self.assertEqual(text, renderer["render"]())
+        report = json.loads(re.search(r"^const data=(.+);$", text, re.M)[1])
+        self.assertEqual(report["draws"], 20_000)
+        self.assertIsNone(report["agreement"])
+        self.assertEqual(len(report["scenarios"]), 15)
+        persistent = {int(r["row_id"]) for r in read_rows(STABILITY / "Qwen-200step-always-wrong.csv")}
+        changed = {int(r["row_id"]) for r in read_rows(package / "run/changed.csv")}
+        self.assertEqual({r["row_id"] for r in report["missed"]}, persistent)
+        self.assertEqual({r["row_id"] for r in report["changed"]["rows"]}, changed)
+        self.assertEqual(len(persistent | changed), 290)
+        self.assertEqual(report["cue"]["mask_eligible"]["n"], 2038)
+        self.assertEqual(report["cue"]["mask_eligible"]["flips"], 77)
+        for row in read_rows(package / "run/sensitivity.csv"):
+            scenario = report["scenarios"][row["scenario"]]
+            self.assertNotIn("seeds", scenario)
+            metric = scenario["metrics"][row["metric"]]
+            self.assertEqual(float(row["gap_pp"]), metric["delta_pp"])
+            self.assertEqual([float(row["low_pp"]), float(row["high_pp"])], metric["paired_95_pp"])
+        self.assertIn("default-src 'none'", text)
+        self.assertIn('name="referrer" content="no-referrer"', text)
+        for field in ('"reader"', '"body"', '"headline"', '"description"', 'const stories=',
+                      'localStorage', 'AG-News-Blind-Review.html', 'AG-News-A.csv', 'AG-News-B.csv'):
+            self.assertNotIn(field, text)
+        self.assertEqual(set(re.findall(r"https?://[^\"<> ]+", text)), {
+            f"https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/pull/{n}"
+            for n in (31, 36)
+        })
+
+    def test_ag_news_public_files(self):
+        package = ROOT / "experiments/ag_news_sensitivity"
+        allowed = {"accuracy_shift.csv", "budgets.csv", "changed.csv", "cue_holdout.csv",
+                   "cue_variants.csv", "cues.json", "sensitivity.csv", "sensitivity.json"}
+        paths = {f"run/{name}" for name in allowed}
+        checksums = (package / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+        self.assertEqual({line.split("  ")[1] for line in checksums}, paths)
+        for line in checksums:
+            digest, name = line.split("  ")
+            self.assertEqual(sha256((package / name).read_bytes()).hexdigest(), digest)
+        self.assertEqual({p.name for p in (package / "run").iterdir()}, allowed)
+        self.assertFalse((DOCS / "AG-News-Blind-Review.html").exists())
+        for page in DOCS.rglob("*.html"):
+            self.assertNotIn("const stories=", page.read_text(encoding="utf-8"), page)
+        holdout = read_rows(package / "run/cue_holdout.csv")
+        self.assertEqual(len(holdout), 10973)
+        self.assertEqual(set(holdout[0]), {"train_row_id", "label", "wire_tag", "original", "masked", "masked_body"})
+        self.assertTrue(all(v.isdecimal() for r in holdout for v in r.values()))
+        variants = read_rows(package / "run/cue_variants.csv")
+        stories = {r["pair"]: r for r in read_rows(STABILITY / "Qwen-cue-pairs.csv")}
+        self.assertEqual(len(variants), 64)
+        for row in variants:
+            story = stories[row["pair"]]
+            source = story["source"] + " - " if int(row["source"]) else ""
+            self.assertEqual(row["text"], source + story["headline_" + row["angle"]] + " " + story["body"])
 
     def test_speedrun_w1_snapshot(self):
         report = embedded_data(DOCS / "MiniMind-FA2-W1.html")
