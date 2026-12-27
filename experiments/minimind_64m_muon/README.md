@@ -8,6 +8,8 @@ The [15-layer 115M study](DENSE115M.md) reuses this harness and the same token c
 It changes depth from 8 to 15, repeats the LR selection, and uses an independent
 115M reference to set its primary target. The existing 64M commands keep their defaults.
 
+[MiniMind Speedrun](SPEEDRUN.md) tests length grouping with both optimizers against the frozen 115M target.
+
 ## Reproduce
 
 Run these commands from this directory using Python 3.12. Install PyTorch 2.9.0 from the matching official wheel index. The repository's RunPod image already has the CUDA 12.8 build.

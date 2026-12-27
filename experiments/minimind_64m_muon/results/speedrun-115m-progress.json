@@ -1,0 +1,104 @@
+{
+  "stage": "speedrun-115m",
+  "outcome": "work_window_expired",
+  "work_limit_s": 5100,
+  "cleanup_reserve_s": 300,
+  "poll_guard_s": 30,
+  "progress": [
+    [
+      "dependencies",
+      0,
+      202459
+    ],
+    [
+      "prepare",
+      0,
+      222145
+    ],
+    [
+      "speedrun-115m",
+      0,
+      319699
+    ],
+    [
+      "speedrun-115m",
+      1,
+      338863
+    ],
+    [
+      "speedrun-115m",
+      2,
+      351834
+    ],
+    [
+      "speedrun-115m",
+      3,
+      371230
+    ],
+    [
+      "speedrun-115m",
+      4,
+      390925
+    ],
+    [
+      "speedrun-115m",
+      5,
+      773733
+    ],
+    [
+      "speedrun-115m",
+      6,
+      1227328
+    ],
+    [
+      "speedrun-115m",
+      7,
+      1669020
+    ],
+    [
+      "speedrun-115m",
+      8,
+      2058546
+    ],
+    [
+      "speedrun-115m",
+      9,
+      2485588
+    ],
+    [
+      "speedrun-115m",
+      10,
+      2875067
+    ],
+    [
+      "speedrun-115m",
+      11,
+      3245432
+    ],
+    [
+      "speedrun-115m",
+      12,
+      3674138
+    ],
+    [
+      "speedrun-115m",
+      13,
+      4050564
+    ],
+    [
+      "speedrun-115m",
+      14,
+      4479346
+    ],
+    [
+      "speedrun-115m",
+      15,
+      4933762
+    ]
+  ],
+  "timeout_ms": 5075773,
+  "allocation_elapsed_ms": 5085082,
+  "successive_absent_reads": 2,
+  "experiment_files": 0,
+  "administrative_files": 3
+}

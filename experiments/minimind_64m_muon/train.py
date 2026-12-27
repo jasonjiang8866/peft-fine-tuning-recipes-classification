@@ -15,6 +15,7 @@ import torch
 import transformers
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
+import speedrun
 from prepare_data import OFFICIAL_SPLITS, sha, verify
 from protocol import HERE, P, PROTOCOL_FILE, STUDIES, check_parameters, fingerprint
 
@@ -81,8 +82,42 @@ def tensor_batch(raw, device):
     return ids, ids.masked_fill(ids == 0, -100)
 
 
+def grouped_batches(raw, micro):
+    """Only reorder within one optimizer update. Keep the last nonzero token, including EOS."""
+    if micro <= 0 or len(raw) % micro or not np.all(np.any(raw[:, 1:] != 0, axis=1)):
+        raise ValueError("Expected full microbatches and a target on every row")
+    # Counting nonzeros would truncate rows with an embedded, masked ID 0.
+    lengths = raw.shape[1] - np.argmax(raw[:, ::-1] != 0, axis=1)
+    order = np.argsort(lengths, kind="stable")
+    align = speedrun.PLAN["alignment"]
+    for group in order.reshape(-1, micro):
+        stop = (int(lengths[group[-1]]) + align - 1) // align * align
+        yield raw[group, :stop]
+
+
 def precision(device):
     return torch.autocast("cuda", dtype=torch.bfloat16) if device == "cuda" else nullcontext()
+
+
+def accumulate(model, raw, micro, device, *, grouped=False, losses=None):
+    """Backpropagate one update, weighting each microbatch by its share of valid labels."""
+    count = int(np.count_nonzero(raw[:, 1:]))
+    batches = (grouped_batches(raw, micro) if grouped else
+               (raw[j:j + micro] for j in range(0, len(raw), micro)))
+    processed = positions = 0
+    for sub in batches:
+        valid = int(np.count_nonzero(sub[:, 1:]))
+        processed += valid
+        positions += sub.size
+        ids, labels = tensor_batch(sub, device)
+        with precision(device):
+            loss = model(ids, labels=labels).loss * (valid / count)
+        loss.backward()
+        if losses is not None:
+            losses.append(loss.detach())
+    if processed != count:
+        raise ValueError("Lost training targets within an update")
+    return count, positions
 
 
 @torch.inference_mode()
@@ -109,6 +144,12 @@ def evaluate(model, rows, micro, device):
 
 def profile(args, config=P):
     phase, rate = args.phase, args.matrix_lr
+    if phase in speedrun.PHASES:
+        if config != speedrun.CONFIG or args.layout not in speedrun.LAYOUTS or rate is not None:
+            raise ValueError("Speedrun requires dense115m, a layout and the frozen rates")
+        return speedrun.PLAN["rates"][args.arm], speedrun.steps(phase, args.seed)
+    if getattr(args, "layout", None) is not None:
+        raise ValueError("Layout selection is exclusive to the speedrun")
     default_rate = config["aux_lr"] if args.arm == "adamw" else config["smoke_muon_lr"]
     if phase in {"smoke", "cpu-check"}:
         rate = default_rate
@@ -138,16 +179,51 @@ def gpu_info():
                 memory_bytes=gpu.total_memory)
 
 
+def profile_next(args, step, indices, train, model, opts, micro, device):
+    """Capture one new batch, after freezing the last check and all unprofiled timings."""
+    from training_timeline import analyze, capture
+
+    def update(region):
+        with region("prepare"):
+            groups = [g for opt in opts for g in opt.param_groups]
+            for group, base in zip(groups, (speedrun.PLAN["rates"][args.arm], P["aux_lr"]), strict=True):
+                group["lr"] = base * lr_scale(step, speedrun.CONFIG)
+            raw = train[indices]
+        with region("accumulate"):
+            counts = accumulate(model, raw, micro, device, grouped=args.layout == "grouped")
+        with region("clip"):
+            torch.nn.utils.clip_grad_norm_(model.parameters(), P["grad_clip"], error_if_nonfinite=True)
+        names = ["muon", "adamw"] if args.arm == "muon" else ["adamw"]
+        for name, opt in zip(names, opts, strict=True):
+            with region(name):
+                opt.step()
+                opt.zero_grad(set_to_none=True)
+        return counts
+
+    valid, positions, trace = capture(device, update)
+    analyze(trace, args.arm, device)
+    payload = dict(cell=f"{args.layout}-{args.arm}", step=step, valid_targets=valid,
+                   input_positions=positions, order_sha256=hashlib.sha256(indices).hexdigest(), trace=trace)
+    path = args.output / "timeline.json"
+    path.write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n")
+    return sha(path)
+
+
 def run(args):
     config = STUDIES[args.protocol]
     rate, steps = profile(args, config)
-    cpu = args.phase == "cpu-check"
+    race = args.phase in speedrun.PHASES
+    diagnostic = getattr(args, "profile_next", False)
+    if diagnostic and args.phase not in ("speed-smoke", "speed-cpu"):
+        raise ValueError("Profiling is restricted to unscored Speedrun checks")
+    cpu = args.phase in ("cpu-check", "speed-cpu")
     device = "cpu" if cpu else "cuda"
     gpu = None if cpu else gpu_info()
     sync = (lambda: None) if cpu else torch.cuda.synchronize
     manifest_path = args.cache / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     if (manifest["protocol_sha256"] != sha(PROTOCOL_FILE) or manifest["model_revision"] != P["model_revision"]
+            or (race and not cpu and manifest["dataset_revision"] != P["dataset_revision"])
             or (manifest["kind"] == "official" and manifest["splits"] != OFFICIAL_SPLITS)
             or (not cpu and (manifest["kind"] != "official" or manifest["dataset_sha256"] != P["dataset_sha256"]
                              or manifest["sequence_length"] != P["sequence_length"]))):
@@ -164,10 +240,14 @@ def run(args):
     if cpu:
         train, val = train[:, :32], val[:5, :32]
     batch, micro, every = (4, 2, 1) if cpu else (P["effective_batch"], P["microbatch"], P["eval_every"])
-    if len(train) < steps * batch or batch % micro:
+    documents = (steps + int(diagnostic)) * batch
+    if len(train) < documents or batch % micro:
         raise ValueError("Incompatible batch size or insufficient unique training documents")
-    order = np.random.default_rng(args.seed).permutation(len(train))[:steps * batch].astype("<i8")
+    selected = np.random.default_rng(args.seed).permutation(len(train))[:documents].astype("<i8")
+    order = selected[:steps * batch]
     model = load_model(args.cache, args.seed, config)
+    if race and (model.config.dropout or any(not b.self_attn.is_causal for b in model.model.layers)):
+        raise ValueError("Trimming requires dropout-free causal attention")
     initial_sha = weights_sha(model)
     model.to(device)
     matrices, aux, audit = partition(model, config)
@@ -177,7 +257,9 @@ def run(args):
         baseline, val_tokens = evaluate(model, val, micro, device)
         def record(step, ce, training_s, wall_s, seen_tokens):
             trace.write(json.dumps(dict(step=step, val_loss=ce, train_s=training_s, wall_s=wall_s,
-                                        train_tokens=seen_tokens, val_tokens=val_tokens), allow_nan=False) + "\n")
+                                        train_tokens=seen_tokens, val_tokens=val_tokens,
+                                        **({"input_positions": positions} if race else {})), allow_nan=False) + "\n")
+        positions = 0
         record(0, baseline, 0., 0., 0)
         if not cpu:
             torch.cuda.reset_peak_memory_stats()
@@ -187,21 +269,27 @@ def run(args):
         groups = [group for opt in opts for group in opt.param_groups]
         opt_settings = [{k: v for k, v in group.items() if k != "params"} for group in groups]
         elapsed, seen_tokens = 0., 0
+        # Sample the GPU stream only during the unscored smoke. Read after the normal validation sync.
+        events = []
         for step in range(1, steps + 1):
+            sample = args.phase == "speed-smoke" and step > 4
+            if sample:
+                start, middle, end = [torch.cuda.Event(enable_timing=True) for _ in range(3)]
+                start.record()
             for group, base in zip(groups, (rate, P["aux_lr"]), strict=True):
                 group["lr"] = base * lr_scale(step, config)
             raw = train[order[(step - 1) * batch:step * batch]]
-            count = int(np.count_nonzero(raw[:, 1:]))
-            for j in range(0, batch, micro):
-                sub = raw[j:j + micro]
-                ids, labels = tensor_batch(sub, device)
-                with precision(device):
-                    loss = model(ids, labels=labels).loss * (np.count_nonzero(sub[:, 1:]) / count)
-                loss.backward()
+            count, slots = accumulate(model, raw, micro, device, grouped=race and args.layout == "grouped")
+            positions += slots
+            if sample:
+                middle.record()
             torch.nn.utils.clip_grad_norm_(model.parameters(), P["grad_clip"], error_if_nonfinite=True)
             for opt in opts:
                 opt.step()
                 opt.zero_grad(set_to_none=True)
+            if sample:
+                end.record()
+                events.append((start, middle, end))
             seen_tokens += count
             if step % every == 0:
                 sync()
@@ -217,6 +305,8 @@ def run(args):
         code_files.append("configs/extended.json")
     if args.protocol == "dense115m":
         code_files.append("configs/dense115m.json")
+    if race:
+        code_files.extend(["speedrun.py", "configs/speedrun.json"])
     code_hashes = {name: sha(HERE / name) for name in code_files}
     meta = dict(phase=args.phase, arm=args.arm, matrix_lr=rate, seed=args.seed, updates=steps, eval_every=every,
                 batch=batch, microbatch=micro, sequence_length=train.shape[1], data_kind=manifest["kind"],
@@ -228,9 +318,22 @@ def run(args):
                 model_revision=P["model_revision"], manifest_sha256=sha(manifest_path), protocol_sha256=fingerprint(config),
                 initial_sha256=initial_sha, final_sha256=weights_sha(model), order_sha256=hashlib.sha256(order).hexdigest(),
                 parameters=audit, optimizer_settings=opt_settings, eval_sha256=sha(args.output / "eval.jsonl"))
+    if race:
+        meta.update(layout=args.layout, input_positions=positions)
+    if events:
+        meta["smoke_ms"] = dict(samples=len(events),
+                                input_forward_backward=sum(a.elapsed_time(b) for a, b, _ in events) / len(events),
+                                clip_optimizer=sum(b.elapsed_time(c) for _, b, c in events) / len(events))
     if meta["initial_sha256"] == meta["final_sha256"]:
         raise ValueError("Weights did not change")
-    (args.output / "run.json").write_text(json.dumps(meta, indent=2, allow_nan=False) + "\n")
+    if diagnostic:
+        indices = selected[steps * batch:]
+        code_hashes["training_timeline.py"] = sha(HERE / "training_timeline.py")
+        with sdpa_kernel(backend):
+            meta["timeline_sha256"] = profile_next(args, steps + 1, indices, train, model, opts, micro, device)
+    receipt = args.output / "run.tmp"
+    receipt.write_text(json.dumps(meta, indent=2, allow_nan=False) + "\n")
+    receipt.replace(args.output / "run.json")
     print(f"{args.phase} {args.arm} seed={args.seed}: {baseline:.6f} -> {ce:.6f}, {seen_tokens} target tokens")
 
 
@@ -240,7 +343,10 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--arm", choices=("adamw", "muon"), required=True)
     parser.add_argument("--protocol", choices=STUDIES, default="study")
-    parser.add_argument("--phase", choices=("cpu-check", "smoke", "screen", "reference", "confirm"), required=True)
+    parser.add_argument("--phase", choices=("cpu-check", "smoke", "screen", "reference", "confirm",
+                                           *speedrun.PHASES), required=True)
+    parser.add_argument("--layout", choices=speedrun.LAYOUTS)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--matrix-lr", type=float)
+    parser.add_argument("--profile-next", action="store_true")
     run(parser.parse_args())

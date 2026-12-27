@@ -5,11 +5,14 @@ from pathlib import Path
 import subprocess
 import sys
 
+import speedrun
 from protocol import CPU_STAGES, GPU_STAGES, HERE, STUDIES
 from report import ARMS, check_protocol, freeze, paired_summary, read_run, reference_lock, report, screen_name
 
 
 def run_stage(stage, cache, out):
+    if stage in speedrun.STAGES:
+        return speedrun.run_stage(stage, cache, out)
     protocol = (CPU_STAGES | GPU_STAGES)[stage]
     config = STUDIES[protocol]
     out.mkdir(parents=True, exist_ok=False)
