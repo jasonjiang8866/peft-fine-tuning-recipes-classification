@@ -106,7 +106,7 @@ def receive(result, stage, sha):
     folder.mkdir()
     files = result["files"]
     if stage == speedrun_graph.GPU:
-        expected = {"manifest.json", "graph.json"} | set(speedrun_graph.paths(stage))
+        expected = speedrun_graph.gpu_archive_files()
         manifest_sha = read_files(folder, files, expected)
         speedrun_graph.verify(folder, stage, sha, manifest_sha)
         save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})

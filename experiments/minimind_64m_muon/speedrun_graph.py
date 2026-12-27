@@ -35,6 +35,10 @@ def paths(stage):
     return [f"block-{b}/{mode}/run.json" for b, modes in enumerate(schedule(stage)) for mode in modes]
 
 
+def gpu_archive_files():
+    return {"manifest.json", "graph.json", *paths(GPU)}
+
+
 def provenance(stage):
     if fingerprint(speedrun.CONFIG) != speedrun.PLAN["dense115m_sha256"]:
         raise ValueError("Changed training protocol")
@@ -74,9 +78,15 @@ def timing(row, plan, gpu):
             or (not graph and data["capture_ms"] != 0)
             or type(data["peak_bytes"]) is not int or not 0 < data["peak_bytes"] <= row["gpu"]["memory_bytes"]
             or len(data["events_ms"]) != plan["samples"]
-            or any(len(pair) != 2 or not all(number(x, positive=True) for x in pair)
+            or any(not isinstance(pair, list) or len(pair) != 2 or not all(number(x, positive=True) for x in pair)
                    for pair in data["events_ms"])):
         raise ValueError("Incomplete graph timing")
+    # The two intervals in each update share an endpoint on ONE stream.
+    # They fit inside the synchronized wall window, which may include host gaps.
+    # Compare totals before converting to per-update means. Never sum profiler spans.
+    stream_ms = math.fsum(t for pair in data["events_ms"] for t in pair)
+    if stream_ms > data["wall_ms"] + max(0.1, 0.001 * data["wall_ms"]):
+        raise ValueError("Serial CUDA events exceed synchronized wall time")
     first, last = zip(*data["events_ms"])
     return dict(wall_ms=data["wall_ms"] / plan["samples"], input_fwbw_ms=mean(first),
                 clip_step_reset_ms=mean(last), capture_ms=data["capture_ms"], peak_bytes=data["peak_bytes"])
@@ -92,10 +102,20 @@ def comparisons(blocks):
     return results
 
 
-def summarize(root, stage, revision=None, manifest=None):
+def summarize(root, stage, revision=None, manifest=None, *, cells_only=False):
     plan = PLANS[stage]
     gpu = stage == GPU
     expected = provenance(stage)
+    if cells_only and not gpu:
+        raise ValueError("Cell-only inspection is for GPU diagnostics")
+    source = root / "manifest.json"
+    if source.exists():
+        actual = hashlib.sha256(source.read_bytes()).hexdigest()
+        if manifest is not None and manifest != actual:
+            raise ValueError("Changed manifest")
+        manifest = actual
+    elif gpu and not cells_only:
+        raise ValueError("Missing manifest.json for GPU verification")
     if manifest is not None and manifest != plan["manifest_sha256"]:
         raise ValueError("Unexpected transferred manifest")
     expected_paths = paths(stage)
@@ -153,6 +173,9 @@ def summarize(root, stage, revision=None, manifest=None):
             raise ValueError("Final validation loss drift")
         deltas.append(delta)
         blocks.append(times)
+    if cells_only:
+        return dict(stage=stage, status="unscored", verification="cells_only",
+                    cuda_graph_verified=False, checked_cells=len(hashes), timings=None, comparisons=None)
     return dict(stage=stage, status="unscored", cuda_graph_verified=gpu,
                 hashes=hashes, eval_delta_vs_native=deltas,
                 max_loss_error=max(abs(p["candidate_ce"] - p["native_ce"]) for p in probes),
@@ -161,11 +184,15 @@ def summarize(root, stage, revision=None, manifest=None):
 
 
 def verify(root, stage, revision=None, manifest=None):
-    if (root / "manifest.json").exists():
-        actual = hashlib.sha256((root / "manifest.json").read_bytes()).hexdigest()
-        if manifest is not None and manifest != actual:
-            raise ValueError("Changed manifest")
-        manifest = actual
+    if stage == GPU:
+        files = set()
+        for path in root.rglob("*"):
+            if path.is_symlink():
+                raise ValueError("Unexpected symlink in GPU archive")
+            if not path.is_dir():
+                files.add(path.relative_to(root).as_posix())
+        if files != gpu_archive_files():
+            raise ValueError("Expected manifest.json, graph.json and exactly 16 GPU cells")
     result = summarize(root, stage, revision, manifest)
     if result != json.loads((root / "graph.json").read_text()):
         raise ValueError("Graph summary does not reproduce")
@@ -174,6 +201,12 @@ def verify(root, stage, revision=None, manifest=None):
 
 def run_stage(stage, cache, out):
     out.mkdir(parents=True, exist_ok=False)
+    if stage == GPU:
+        # Keep standalone GPU output as reproducible as a controller download.
+        raw = (cache / "manifest.json").read_bytes()
+        if hashlib.sha256(raw).hexdigest() != PLANS[stage]["manifest_sha256"]:
+            raise ValueError("Unexpected graph data manifest")
+        (out / "manifest.json").write_bytes(raw)
     for block, modes in enumerate(schedule(stage)):
         for slot, mode in enumerate(modes):
             print(f"Diagnostic block {block}, slot {slot}, mode {mode}", flush=True)
@@ -189,5 +222,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path)
     parser.add_argument("--stage", choices=PLANS, required=True)
+    parser.add_argument("--cells-only", action="store_true",
+                        help="inspect 16 GPU cells without accepting an archive or reporting speed")
     args = parser.parse_args()
-    print(json.dumps(verify(args.results, args.stage), indent=2, allow_nan=False))
+    if args.cells_only:
+        result = summarize(args.results, args.stage, cells_only=True)
+    else:
+        result = verify(args.results, args.stage)
+    print(json.dumps(result, indent=2, allow_nan=False))

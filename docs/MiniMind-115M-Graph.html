@@ -173,6 +173,7 @@ section{padding:24px 0}.trace{padding:23px 15px}.stats{gap:7px}.stats span{font-
 <p>第 5–20 步取每组 16 次 CUDA 事件的均值。第 21 步根据各组时间线的设备活动区间求并集，再按 5 毫秒切分。两段数据分开计算。页面不包含原始设备或账户标识。</p>
 <p>以下命令用于带原始记录的新实验目录。公开 ZIP 只含脱敏摘要和校验清单。CPU 原始记录请将最后一个参数换成 cpu-graph-115m。</p>
 <code>python -S speedrun_graph.py results --stage graph-115m</code>
+<p>完整 GPU 复核需要数据清单、摘要和 16 份分组记录，共 18 个文件。旧目录缺少清单时可追加 <code>--cells-only</code> 仅检查分组记录，不能据此确认回放或报告提速。单流串行事件总和超出同步墙钟的容差为 0.1 毫秒与窗口时长 0.1% 中的较大值。</p>
 <p>上一轮原始压缩包 SHA-256</p><code id="digest"></code>
 </details>
 </section>
@@ -252,6 +253,10 @@ $("load").onchange=async e=>{
   try{
     if(file.size>150000)throw Error();
     const r=JSON.parse(await file.text());
+    if(r.stage==="graph-115m"&&r.verification==="cells_only"&&r.cuda_graph_verified===false){
+      dest.textContent="这份文件只检查了分组记录。请使用完整归档复核 GPU 回放，当前不显示节时。";
+      return;
+    }
     const errors=[r.max_loss_error,r.max_relative_gradient_error];
     if(r.status!=="unscored"||!errors.every(x=>Number.isFinite(x)&&x>=0))throw Error();
     const note="最大 CE 误差 "+errors[0].toExponential(2)+"，最大相对梯度误差 "+errors[1].toExponential(2)+"。";
@@ -266,8 +271,11 @@ $("load").onchange=async e=>{
       dest.textContent="CPU 数值验收 · "+fixture+note+"没有 CUDA 测量。";
     }else if(r.stage==="graph-115m"&&r.cuda_graph_verified===true&&r.timings.length===4){
       const values=r.timings.map(block=>{
+        for(const name of ["native","hoisted","static","graph"]){
+          const {wall_ms:w,input_fwbw_ms:f,clip_step_reset_ms:c}=block[name];
+          if(![w,f,c].every(x=>Number.isFinite(x)&&x>0)||f+c>w+Math.max(0.1/16,0.001*w))throw Error();
+        }
         const a=block.static.wall_ms, b=block.graph.wall_ms;
-        if(![a,b].every(x=>Number.isFinite(x)&&x>0))throw Error();
         return 100*(1-b/a);
       });
       const sorted=[...values].sort((a,b)=>a-b);

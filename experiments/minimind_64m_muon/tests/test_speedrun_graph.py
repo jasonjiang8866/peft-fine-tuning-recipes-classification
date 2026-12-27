@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,12 +18,30 @@ import speedrun_graph as study
 from protocol import CPU_STAGES, GPU_STAGES, HERE, P, fingerprint
 
 
+def manifest_bytes():
+    manifest = dict(kind="official", dataset_sha256=P["dataset_sha256"], dataset_revision=P["dataset_revision"],
+                    model_revision=P["model_revision"], protocol_sha256=fingerprint(P),
+                    sequence_length=512, splits=json.loads((HERE / "configs/splits.json").read_text()))
+    return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+
+
+def transfer(root):
+    files = {}
+    for path in root.rglob("*.json"):
+        data = path.read_bytes()
+        files[path.relative_to(root).as_posix()] = dict(sha256=hashlib.sha256(data).hexdigest(),
+                                                       data=base64.b64encode(data).decode())
+    pod.receive(dict(files=files), study.GPU, "c" * 40)
+
+
 def synthesize(root, stage):
     plan = study.PLANS[stage]
     gpu = stage == study.GPU
     counts = [[900] * 4 for _ in range(20)] if gpu else [[56, 44], [59, 38], [49, 53]]
     if gpu:
         counts[0][0] += 213
+        root.mkdir(exist_ok=True)
+        (root / "manifest.json").write_bytes(manifest_bytes())
     for i, modes in enumerate(study.schedule(stage)):
         for j, mode in enumerate(modes):
             graph = mode == "graph"
@@ -58,22 +77,13 @@ class GraphTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(pod, "OUT", Path(tmp)):
             root = Path(tmp) / "source"
             synthesize(root, study.GPU)
-            manifest = dict(kind="official", dataset_sha256=P["dataset_sha256"], dataset_revision=P["dataset_revision"],
-                            model_revision=P["model_revision"], protocol_sha256=fingerprint(P),
-                            sequence_length=512, splits=json.loads((HERE / "configs/splits.json").read_text()))
-            (root / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
             report = study.summarize(root, study.GPU)
             self.assertEqual(report["status"], "unscored")
             self.assertNotIn("score_pct", report)
             self.assertEqual(report["comparisons"]["graph_vs_static"]["median_pct"], -25.)
             self.assertEqual(report["comparisons"]["graph_vs_static"]["wins"], 0)
             (root / "graph.json").write_text(json.dumps(report))
-            files = {}
-            for path in root.rglob("*.json"):
-                data = path.read_bytes()
-                files[path.relative_to(root).as_posix()] = dict(sha256=hashlib.sha256(data).hexdigest(),
-                                                                data=base64.b64encode(data).decode())
-            pod.receive(dict(files=files), study.GPU, "c" * 40)
+            transfer(root)
             self.assertEqual(len(json.loads((pod.OUT / "checksums.json").read_text())), 18)
             with self.assertRaises(ValueError):
                 study.verify(root, study.GPU, "d" * 40)
@@ -81,6 +91,80 @@ class GraphTests(unittest.TestCase):
             (root / "graph.json").write_text(json.dumps(report))
             with self.assertRaisesRegex(ValueError, "does not reproduce"):
                 study.verify(root, study.GPU)
+
+    def test_standalone_gpu_manifest_and_explicit_partial_inspection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            root = cache / "results"
+            (cache / "manifest.json").write_bytes(manifest_bytes())
+            with patch.object(study.subprocess, "run") as worker:
+                def fake_worker(*args, **kwargs):
+                    if worker.call_count == 1:
+                        self.assertEqual((root / "manifest.json").read_bytes(), manifest_bytes())
+                        synthesize(root, study.GPU)
+
+                worker.side_effect = fake_worker
+                report = study.run_stage(study.GPU, cache, root)
+                self.assertEqual(worker.call_count, 16)
+            self.assertEqual(study.verify(root, study.GPU), report)
+            other = root / "extra.json"
+            other.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "exactly 16"):
+                study.verify(root, study.GPU)
+            other.unlink()
+            manifest = root / "manifest.json"
+            manifest.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                study.verify(root, study.GPU)
+            manifest.unlink()
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                study.summarize(root, study.GPU, manifest=study.PLANS[study.GPU]["manifest_sha256"])
+            cmd = [sys.executable, "-S", str(HERE / "speedrun_graph.py"), str(root), "--stage", study.GPU]
+            failed = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("manifest.json", failed.stderr)
+            partial = json.loads(subprocess.check_output([*cmd, "--cells-only"]))
+            self.assertEqual(partial, dict(stage=study.GPU, status="unscored", verification="cells_only",
+                                           cuda_graph_verified=False, checked_cells=16,
+                                           timings=None, comparisons=None))
+            (root / study.paths(study.GPU)[0]).unlink()
+            with self.assertRaisesRegex(ValueError, "missing"):
+                study.summarize(root, study.GPU, cells_only=True)
+
+    def test_impossible_stream_time_fails_offline_and_on_transfer(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pod, "OUT", Path(tmp)):
+            root = Path(tmp) / "source"
+            synthesize(root, study.GPU)
+            report = study.summarize(root, study.GPU)
+            name = "block-0/graph/run.json"
+            path = root / name
+            row = json.loads(path.read_text())
+            # Simulate a faulty clock and a summary rebuilt from the same bad window.
+            row["timing"]["wall_ms"] = 8
+            path.write_text(json.dumps(row))
+            report["hashes"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            report["timings"][0]["graph"]["wall_ms"] = 8 / 16
+            report["comparisons"] = study.comparisons(report["timings"])
+            (root / "graph.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "exceed"):
+                study.verify(root, study.GPU)
+            with self.assertRaisesRegex(ValueError, "exceed"):
+                transfer(root)
+            self.assertFalse((pod.OUT / "checksums.json").exists())
+
+    def test_clock_slack_is_one_sided_and_applies_to_the_full_window(self):
+        plan = study.PLANS[study.GPU]
+        data = dict(wall_ms=128, capture_ms=0, peak_bytes=1, events_ms=[[6, 2]] * 16)
+        row = dict(mode="static", timing=data, gpu=dict(memory_bytes=2))
+        for wall, event_total, valid in ((128, 128, True), (160, 128, True), (128, 128.12, True),
+                                         (128, 128.14, False), (8, 8.09, True), (8, 8.11, False)):
+            with self.subTest(wall=wall, event_total=event_total):
+                data.update(wall_ms=wall, events_ms=[[event_total / 32] * 2] * 16)
+                if valid:
+                    self.assertEqual(study.timing(row, plan, True)["wall_ms"], wall / 16)
+                else:
+                    with self.assertRaisesRegex(ValueError, "exceed"):
+                        study.timing(row, plan, True)
 
     def test_same_run_cpu_weights_and_exact_replay_identity(self):
         with tempfile.TemporaryDirectory() as tmp:

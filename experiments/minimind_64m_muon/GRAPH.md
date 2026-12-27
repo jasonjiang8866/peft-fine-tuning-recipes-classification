@@ -79,6 +79,25 @@ zero buffers in place. The native and hoisted arms set gradients to None.
   Setup, warmup, probes and evaluation stay outside timing. A full
   time-to-target comparison would have to include setup and remeasure the
   AdamW reference. Do not project these windows onto the 89.43% goal.
+- The two event intervals per update share a boundary on a single stream.
+  Across all 16 updates their sum may exceed the synchronized wall window
+  by at most the larger of 0.1 ms and 0.1% of that window. This one-sided
+  allowance covers clock and rounding differences. Host gaps may make the
+  wall window longer. This rule never adds overlapping profiler intervals.
+  The earlier profile had 4.87–5.08 s of events over steps 5–20 but timed
+  wall work over steps 1–20. It gives a scale for the tolerance. Clock
+  drift remains uncalibrated until we have same-window measurements.
+
+### Screening a follow-up
+
+Use the unrounded values. Consider a full study if at least three blocks
+favor replay, median signed savings against static reach 5%, and median
+savings against native are positive. For each block, divide capture time by
+the positive per-update difference between static and graph. A nonpositive
+difference has no break-even point. Compare those estimates with the 516
+updates after warmup in the historical 520-update trajectory. Treat this
+as a planning check only. The four blocks repeat seed 42. A scored study
+requires its own paired baseline, full setup costs and observed CE crossings.
 
 ## Local CPU check
 
@@ -138,12 +157,21 @@ python run.py --stage graph-115m --cache /tmp/mm-official --output /tmp/mm-graph
 python -S speedrun_graph.py /tmp/mm-graph --stage graph-115m
 ~~~
 
-The controller requires 18 files (manifest, summary and 16 cell receipts).
-It verifies checksums, revision, source hashes, pinned data and order,
+Both the controller and the default offline GPU verification require exactly
+18 files under the results directory (manifest, summary and 16 cell receipts).
+Standalone GPU runs copy the pinned input manifest into that directory.
+The controller verifies checksums, revision, source hashes, pinned data and order,
 hardware identity, complete timings, replay counts and numerical gates. It
 rebuilds `graph.json` from the individual `run.json` records. For offline
 replay use the original revision and the downloaded `results` directory.
 Keep raw worker and hardware receipts private.
+
+For older standalone GPU outputs without a manifest, use
+`python -S speedrun_graph.py /tmp/mm-graph --stage graph-115m --cells-only`.
+This checks all 16 cell records, ignores any summary, and always reports
+`verification=cells_only`, `cuda_graph_verified=false` and no speed estimates.
+If a manifest is present it must still match the frozen input digest.
+The controller never uses this option. CPU verification remains unscored.
 
 If the worker reports a failure during the GPU diagnostic, the controller
 records the first missing cell and an allowlisted hint in

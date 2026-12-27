@@ -74,7 +74,9 @@ def work():
                        stderr=subprocess.PIPE if stage == speedrun_graph.GPU else None)
         files = {}
         total = 0
-        for path in [cache / "manifest.json", *sorted(out.rglob("*"))]:
+        # Graph results already contain the verified input manifest.
+        extra = [] if stage == speedrun_graph.GPU else [cache / "manifest.json"]
+        for path in [*extra, *sorted(out.rglob("*"))]:
             if not path.is_file() or path.is_symlink() or path.suffix not in {".json", ".jsonl", ".csv", ".png"}:
                 continue
             total += path.stat().st_size
