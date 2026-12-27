@@ -14,7 +14,7 @@ import train
 from speedrun import CONFIG
 
 
-def compare(cache):
+def compare(cache, include_static=False):
     model = train.load_model(cache, 42, CONFIG)
     train.partition(model, CONFIG)
     # Recompute activations in both CPU passes to bound memory at 512 positions.
@@ -52,10 +52,31 @@ def compare(cache):
     if not (targets == kept == np.count_nonzero(raw[:, 1:]) and trimmed < full
             and abs(a - b) <= 1e-5 and relative <= 1e-4 and maximum <= 1e-4):
         raise ValueError(f"CPU gradient parity failed: {result}")
+    if include_static:
+        # Reuse the grouped arm's grad storage, with all its prior contents cleared.
+        from graph_worker import Accumulator, check_model
+        from speedrun_graph import GPU, PLANS
+
+        check_model(model, raw.shape[1])
+        staged = Accumulator(model, "static", PLANS[GPU], "cpu")
+        model.zero_grad(set_to_none=False)
+        buffers = [p.grad for p in model.parameters()]
+        with sdpa_kernel(SDPBackend.MATH):
+            losses = staged(raw)
+        static_ce = math.fsum(x.item() for x in losses)
+        if (not math.isfinite(static_ce) or abs(static_ce - a) > 1e-6
+                or any(p.grad is not buf or not torch.equal(p.grad, ref)
+                       for p, buf, ref in zip(model.parameters(), buffers, fixed, strict=True))):
+            raise ValueError("Full-width static loss, gradient storage or gradient values differ")
+        result.update(static_ce=static_ce, static_gradients_identical=True,
+                      static_micro_targets=[int(np.count_nonzero(rows[:, 1:]))
+                                            for rows in np.split(raw, len(raw) // CONFIG["microbatch"])])
     return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", required=True, type=Path)
-    print(json.dumps(compare(parser.parse_args().cache), indent=2, allow_nan=False))
+    parser.add_argument("--include-static", action="store_true", help="Also check the graph diagnostic's eager staging")
+    args = parser.parse_args()
+    print(json.dumps(compare(args.cache, args.include_static), indent=2, allow_nan=False))

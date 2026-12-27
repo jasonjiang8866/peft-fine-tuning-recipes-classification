@@ -15,6 +15,7 @@ import time
 from urllib.parse import quote
 
 import speedrun
+import speedrun_graph
 from protocol import GPU_STAGES, HERE, P, STUDIES, fingerprint
 from report import ARMS, check_protocol, paired_summary, read_run, screen_name, summarize
 
@@ -104,6 +105,12 @@ def receive(result, stage, sha):
     folder = OUT / "results"
     folder.mkdir()
     files = result["files"]
+    if stage == speedrun_graph.GPU:
+        expected = speedrun_graph.gpu_archive_files()
+        manifest_sha = read_files(folder, files, expected)
+        speedrun_graph.verify(folder, stage, sha, manifest_sha)
+        save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})
+        return
     race = stage in (speedrun.SMOKE, speedrun.FULL, speedrun.PROFILE)
     expected = {"manifest.json", "speedrun.json" if race else "pair.json"}
     runs = speedrun.paths(stage) if race else [f"smoke/{arm}" for arm in ARMS]
@@ -228,6 +235,20 @@ def receive_progress(response, offset, sha):
     return count
 
 
+def record_graph_failure(response):
+    """Derive the last boundary from the frozen schedule, even on an incomplete run."""
+    names = speedrun_graph.paths(speedrun_graph.GPU)
+    n, hint = response.get("completed"), response.get("hint")
+    if type(n) is not int or not 0 <= n <= len(names):
+        return "unknown cell"
+    if hint not in ("memory", "capture", "replay", "parity", "validation", "killed"):
+        hint = "unknown"
+    boundary = names[n].removesuffix("/run.json") if n < len(names) else "summary or transfer"
+    save(OUT / "graph-failure.json", dict(status="failed_unscored", completed=n,
+                                          first_missing=boundary, hint=hint))
+    return f"{boundary} ({hint})"
+
+
 def launch(api, owner, sha, stage, offer):
     token = secrets.token_urlsafe(32)
     state = dict(offer, start=time.time(), owner=owner, sha=sha, stage=stage)
@@ -279,6 +300,8 @@ def launch(api, owner, sha, stage, offer):
             return
         if response["status"] == "failed":
             failed = phase if phase in ("dependencies", "prepare", stage) else "unknown phase"
+            if stage == phase == speedrun_graph.GPU:
+                failed += " at " + record_graph_failure(response)
             raise RuntimeError(f"Worker failed in {failed}")
         time.sleep(6)
     raise TimeoutError("Work window expired; begin cleanup")

@@ -29,7 +29,20 @@ jobs:
           python -m pip install -r requirements.txt
       - run: python prepare_data.py --fixture --output "$RUNNER_TEMP/mm-fixture"
       - run: MINIMIND_TEST_CACHE="$RUNNER_TEMP/mm-fixture" python -m unittest discover -s tests -v
-      - run: python run.py --stage cpu-check --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-pair"
+      # A 12-minute two-update Muon check left too little of the 20-minute
+      # job for the larger profiles. Fail here, never skip a slow optimizer.
+      - name: Check the 8-layer optimizer pair and log CPU capabilities
+        timeout-minutes: 3
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import torch
+
+          flags = set(Path("/proc/cpuinfo").read_text().split("\n\n", 1)[0].split())
+          print("PyTorch CPU capability", torch.backends.cpu.get_cpu_capability())
+          print("BF16 flags", sorted(flag for flag in flags if "bf16" in flag))
+          PY
+          python run.py --stage cpu-check --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-pair"
       - name: Exercise the 15-layer model with both optimizers
         run: python run.py --stage cpu-check-115m --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-115m-pair"
       - name: Compare fixed and grouped batches on the 15-layer model
@@ -38,8 +51,12 @@ jobs:
         run: |
           python run.py --stage cpu-profile-115m --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-profile"
           python -S speedrun.py "$RUNNER_TEMP/mm-profile" --stage cpu-profile-115m
+      - name: Compare native, hoisted and static training on CPU and verify the receipts
+        run: |
+          python run.py --stage cpu-graph-115m --cache "$RUNNER_TEMP/mm-fixture" --output "$RUNNER_TEMP/mm-speedrun/graph"
+          python -S speedrun_graph.py "$RUNNER_TEMP/mm-speedrun/graph" --stage cpu-graph-115m
       - name: Check full-width loss and gradients before clipping
-        run: python speedrun_parity.py --cache "$RUNNER_TEMP/mm-fixture" > "$RUNNER_TEMP/mm-speedrun/parity.json"
+        run: python speedrun_parity.py --include-static --cache "$RUNNER_TEMP/mm-fixture" > "$RUNNER_TEMP/mm-speedrun/parity.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: minimind-speedrun-cpu

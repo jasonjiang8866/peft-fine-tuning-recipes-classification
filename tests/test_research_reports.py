@@ -9,6 +9,7 @@ import re
 import runpy
 from statistics import mean, median
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +60,130 @@ class ResearchReports(unittest.TestCase):
                 self.assertIn("/" + path.name + ")", readme)
             for link in links.local:
                 self.assertTrue((DOCS / link).is_file(), link)
+
+    def test_run02_diagnosis_matches_scored_curves_and_separate_trace(self):
+        path = DOCS / "MiniMind-115M-Run02-Diagnosis.html"
+        data = embedded_data(path)
+        scored = embedded_data(DOCS / "MiniMind-Speedrun-115M-Run02.html")
+        profile = embedded_data(DOCS / "MiniMind-115M-Graph.html")
+        self.assertEqual(data["target"], scored["summary"]["plan"]["target_ce"])
+        self.assertEqual(set(data["series"]), set(scored["curves"]))
+        for seed, cells in scored["curves"].items():
+            self.assertEqual(set(data["series"][seed]), set(cells))
+            for name, rows in cells.items():
+                self.assertEqual(data["series"][seed][name],
+                                 [[r[1], r[2], r[5], r[4], r[3]] for r in rows])
+        for segment in data["segments"]:
+            left, right = segment["from_exclusive"] // 20, segment["to"] // 20
+            arm = segment["arm"]
+            delta, pct = [], []
+            for cells in data["series"].values():
+                f, g = (cells[k + "-" + arm] for k in ("fixed", "grouped"))
+                pct.append(100 * ((g[right][0] - g[left][0]) / (f[right][0] - f[left][0]) - 1))
+                delta.extend(50 * ((g[i][0] - g[i-1][0]) - (f[i][0] - f[i-1][0]))
+                             for i in range(left + 1, right + 1))
+            self.assertAlmostEqual(mean(pct), segment["signed_time_change_pct"])
+            self.assertAlmostEqual(mean(delta), segment["delta_ms"])
+            self.assertEqual(sum(x > 0 for x in delta), segment["slower"])
+        self.assertEqual(set(data["tr"]), set(profile["cells"]))
+        for name, trace in data["tr"].items():
+            self.assertEqual(trace["step_ns"], profile["cells"][name]["step_ns"])
+            self.assertEqual(trace["cuda"]["active_ns"], profile["cells"][name]["active_ns"])
+            for phase in trace["phases"]:
+                self.assertAlmostEqual(phase["width"], sum(phase[k] for k in (
+                    "kernel", "other_device", "launch_only", "copy_api_only", "sync_only", "remaining")))
+        self.assertNotRegex(path.read_text(), r"gpu_uuid|pod_id|RUNPOD_API_KEY|GPU-[0-9a-f]{8}|estimated_usd")
+
+    def test_cpu_graph_record_stays_unscored(self):
+        data = json.loads((RESULTS / "graph-115m-cpu.json").read_text())
+        self.assertEqual((data["stage"], data["status"]), ("cpu-graph-115m", "unscored"))
+        self.assertIs(data["cuda_graph_verified"], False)
+        self.assertEqual(set(data["cells"]), {"native", "hoisted", "static"})
+        self.assertEqual(len({c["final_sha256"] for c in data["cells"].values()}), 1)
+        self.assertEqual(sum(c["probes"] for c in data["cells"].values()), 12)
+        self.assertEqual(data["max_relative_gradient_error"], 0)
+        self.assertEqual(data["max_loss_error"], 0)
+        parity = data["full_width"]
+        self.assertEqual(parity["parameters"], 115_533_888)
+        self.assertEqual(sum(parity["static_micro_targets"]), parity["valid_targets"])
+        self.assertEqual(parity["valid_targets"], 3497)
+        self.assertEqual(parity["static_ce"], parity["fixed_ce"])
+        self.assertTrue(parity["static_gradients_identical"])
+        self.assertNotIn("timings", data)
+        self.assertNotIn("comparisons", data)
+
+    def test_graph_cpu_download_matches_public_records(self):
+        page = DOCS / "MiniMind-115M-Graph.html"
+        link = "evidence/MiniMind-115M-Graph-CPU.zip"
+        self.assertIn(link, Links(page).local)
+        records = {"2026-12-23/graph.json": "graph-115m-cpu-20261223.json",
+                   "2026-12-26/graph.json": "graph-115m-cpu.json"}
+        hashes = []
+        with zipfile.ZipFile(DOCS / link) as z:
+            self.assertCountEqual(z.namelist(), [*records, "SHA256SUMS"])
+            self.assertFalse(z.comment)
+            for item in z.infolist():
+                self.assertFalse(item.extra or item.comment)
+                self.assertLess(item.file_size, 16_384)
+            for name, filename in records.items():
+                raw = (RESULTS / filename).read_bytes()
+                self.assertEqual(z.read(name), raw)
+                hashes.append(f"{sha256(raw).hexdigest()}  {name}\n")
+                self.assertNotRegex(raw.lower(), rb"git_sha|gpu_uuid|pod_id|api_key|secret|token|https?://|/home/|/workspace/|@")
+                data = json.loads(raw)
+                self.assertEqual((data["stage"], data["status"]), ("cpu-graph-115m", "unscored"))
+                self.assertIs(data["cuda_graph_verified"], False)
+                self.assertFalse({"timings", "comparisons", "score_pct"} & data.keys())
+                cells = data["cells"]
+                self.assertEqual(set(cells), {"native", "hoisted", "static"})
+                self.assertEqual(len({c["final_sha256"] for c in cells.values()}), 1)
+                self.assertEqual(len({c["eval_ce"] for c in cells.values()}), 1)
+                self.assertIn(f'{cells["native"]["eval_ce"]:.6f}', page.read_text(encoding="utf-8"))
+                parity = data["full_width"]
+                self.assertEqual(sum(parity["static_micro_targets"]), 3497)
+                self.assertEqual(parity["static_ce"], parity["fixed_ce"])
+                self.assertIs(parity["static_gradients_identical"], True)
+            self.assertEqual(z.read("SHA256SUMS"), "".join(hashes).encode())
+
+    def test_first_graph_cpu_probes_reproduce_errors(self):
+        data = json.loads((RESULTS / "graph-115m-cpu-20261223.json").read_bytes())
+        self.assertEqual(data["micro_targets"], [[56, 44], [59, 38], [49, 53]])
+        probes = data["probe_measurements"]
+        self.assertEqual(probes.keys(), data["cells"].keys())
+        for mode, rows in probes.items():
+            self.assertEqual([p["batch"] for p in rows], [0, 1, 0, 0])
+            self.assertEqual(len(rows), data["cells"][mode]["probes"])
+            for p in rows:
+                self.assertEqual(set(p), {"batch", "native_ce", "candidate_ce", "native_l2", "delta_l2", "parameters"})
+                self.assertEqual(p["parameters"], 115_533_888)
+                self.assertGreater(p["native_l2"], 0)
+                self.assertEqual(p["candidate_ce"], p["native_ce"])
+                self.assertEqual(p["delta_l2"], 0)
+        self.assertEqual((data["max_loss_error"], data["max_relative_gradient_error"]), (0, 0))
+
+    def test_speedrun_profile_intervals(self):
+        page = DOCS / "MiniMind-115M-Graph.html"
+        data = embedded_data(page)
+        self.assertEqual((data["run"], data["step"], data["valid_targets"]), ("51050174136", 21, 2352))
+        self.assertEqual(data["bin_ns"], 5_000_000)
+        self.assertEqual(set(data["cells"]), {"fixed-muon", "grouped-muon", "fixed-adamw", "grouped-adamw"})
+        for name, cell in data["cells"].items():
+            self.assertEqual(cell["targets"], 72_213)
+            self.assertEqual(cell["smoke"]["samples"], 16)
+            self.assertEqual(cell["positions"], 163_840 if name.startswith("fixed") else 87_616)
+            self.assertEqual(sum(cell["bins"]), cell["active_ns"])
+            self.assertEqual(cell["active_ns"] + cell["uncovered_ns"], cell["step_ns"])
+            self.assertEqual(len(cell["bins"]), (cell["step_ns"] + data["bin_ns"] - 1) // data["bin_ns"])
+            for i, n in enumerate(cell["bins"]):
+                self.assertTrue(0 <= n <= min(data["bin_ns"], cell["step_ns"] - i * data["bin_ns"]))
+        a, b = (data["cells"][k + "-muon"] for k in ("fixed", "grouped"))
+        def elapsed(cell):
+            return cell["smoke"]["input_forward_backward"] + cell["smoke"]["clip_optimizer"]
+        self.assertEqual(round(100 * (1 - elapsed(b) / elapsed(a)), 2), 0.27)
+        self.assertEqual(round(100 * (1 - b["positions"] / a["positions"]), 2), 46.52)
+        self.assertEqual(a["active_ns"] - b["active_ns"], 47_462_918)
+        self.assertEqual(b["uncovered_ns"] - a["uncovered_ns"], 39_507_606)
+        self.assertNotRegex(page.read_text(), r"gpu_uuid|pod_id|RUNPOD_API_KEY|GPU-[0-9a-f]{8}")
 
     def test_ag_news_sensitivity_snapshot(self):
         package = ROOT / "experiments/ag_news_sensitivity"
