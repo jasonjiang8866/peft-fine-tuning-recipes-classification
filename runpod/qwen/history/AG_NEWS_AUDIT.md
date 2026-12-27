@@ -141,7 +141,13 @@ python runpod/qwen/label_audit.py --ag-news /path/to/ag_news_csv
 python runpod/qwen/label_audit.py --ag-news /path/to/ag_news_csv --linear-svc
 ```
 
-## Next experiment, planned
+## Follow-up
+
+[Label sensitivity and the CPU cue probe](LABEL_SENSITIVITY.md) reports
+exclusion and single-reading scenarios. Independent annotation and new
+Qwen predictions remain open.
+
+### Original plan
 
 1. Freeze the row sets of 12, 15 and 32 before rescoring. Have two independent
    readers annotate shuffled text without the original labels, predictions or

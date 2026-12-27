@@ -15,6 +15,10 @@ except ModuleNotFoundError:
     np = None
 else:
     with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "runpod/qwen"), *sys.path]):
+        import blind_review as blind
+        import changed_rows
+        import cue_probe as cues
+        import label_sensitivity as sensitivity
         import error_stability as es
         import label_audit as audit
         import stability_charts as charts
@@ -367,6 +371,160 @@ class LabelAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum"):
                 audit.read_news(Path(tmp), "train")
         self.assertEqual(audit.tokens(r"Poet #39;s WORK\in space."), audit.tokens("poet's work in SPACE"))
+
+
+@unittest.skipIf(np is None, "NumPy CPU tests")
+class SensitivityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ep = next(e for e in es.endpoints(es.load()) if e.name == "fixed_200_test")
+        cls.report = sensitivity.replay(19)
+        cls.s = cls.report["scenarios"]
+        cls.c = cls.report["changed"]
+
+    def test_review_sets_and_accuracy(self):
+        self.assertEqual(self.report["agreement"], None)
+        self.assertEqual([(r["n"], len(r.get("changed_ids", [])), r["corrections"]-r["regressions"])
+                          for r in self.s.values()],
+                         [(1024, 0, 75), (1012, 0, 75), (1024, 12, 75), (1009, 0, 75),
+                          (1024, 15, 72), (992, 0, 75), (1024, 26, 72), (1024, 32, 55),
+                          (992, 0, 62), (1024, 94, -33), (1024, 55, -14), (1024, 24, -5),
+                          (1024, 25, -3), (1024, 35, 25), (1024, 8, 80)])
+        left, right = [set(self.s[k]["selected_ids"]) for k in ("drop_persistent32", "all_first")]
+        self.assertEqual(len(left | right), 290)
+        self.assertEqual(len(right), 258)
+        self.assertEqual(self.c["outside"], [1946, 4169, 4273, 5597, 6185, 6756])
+        self.assertEqual([self.c["by_original"][k]["net"] for k in es.CLASSES], [25, 1, -34, 83])
+
+    def test_shift_shares_rows_seeds_and_reference(self):
+        for r in self.s.values():
+            if "changed_ids" in r:
+                expected = r["metrics"]["accuracy"]["delta_pp"] - self.s["official"]["metrics"]["accuracy"]["delta_pp"]
+                self.assertAlmostEqual(r["accuracy_shift"]["shift_pp"], expected)
+        # Equal totals on 5597 mask different seeds. Reweight a seed within
+        # allocation 45-47, and the two otherwise tied labelings separate.
+        groups, first = sensitivity.cohorts(self.ep)
+        high = sensitivity.scenario(self.ep, groups["high12"], first)
+        weights = np.ones((2, 17), dtype=int)
+        weights[:, 3:6] = [[3, 0, 0], [0, 3, 0]]
+        relative = sensitivity.accuracy_shift(self.ep, high, (np.ones((2, 1024), dtype=int), weights))
+        self.assertEqual(relative["shift_pp"], 0)
+        np.testing.assert_allclose(relative["paired_95_pp"],
+                                   np.quantile([-200/17408, 100/17408], [.025, .975]))
+        ident = (np.ones((3, 1024), dtype=int), np.ones((3, 17), dtype=int))
+        revised = sensitivity.scenario(self.ep, groups["persistent32"], first)
+        shift = sensitivity.accuracy_shift(self.ep, revised, ident)
+        np.testing.assert_allclose(shift["paired_95_pp"], [-300/17408, -300/17408])
+        with self.assertRaises(ValueError):
+            sensitivity.accuracy_shift(self.ep, sensitivity.scenario(self.ep, groups["high12"]), ident)
+
+    def test_per_seed_confusions_against_direct_counts(self):
+        first = dict(sensitivity.cohorts(self.ep)[1])
+        first.update({r["row_id"]: es.CLASSES.index(r["first_read"]) for r in self.c["rows"]})
+        for name, r in self.s.items():
+            y = self.ep.truth.copy()
+            for j, i in enumerate(self.ep.row_ids):
+                if i in r.get("changed_ids", []):
+                    y[j] = {"dual_business": 2, "dual_tech": 3}.get(name, first[i])
+            keep = ~np.isin(self.ep.row_ids, r.get("selected_ids", []) if r["n"] != 1024 else [])
+            support = np.bincount(y[keep], minlength=4)
+            self.assertEqual(support.tolist(), r["support"])
+            for j, seed in enumerate(r["seeds"]):
+                for arm in (0, 1):
+                    pred = self.ep.predictions[j, arm, keep]
+                    cm = np.bincount(y[keep] * 4 + pred, minlength=16).reshape(4, 4)
+                    self.assertEqual(cm.tolist(), seed["confusion"][arm])
+                    f1 = 2 * cm.diagonal() / (cm.sum(0) + support)
+                    self.assertAlmostEqual(seed["accuracy"][arm], np.mean(y[keep] == pred))
+                    self.assertAlmostEqual(seed["macro_f1"][arm], f1.mean())
+                    self.assertAlmostEqual(seed["weighted_f1"][arm], np.average(f1, weights=support))
+        self.assertNotEqual(self.s["official"]["metrics"]["weighted_f1"]["delta_pp"],
+                            self.s["first_read_high12"]["metrics"]["weighted_f1"]["delta_pp"])
+
+    def test_curve_matches_exhaustive_shared_options(self):
+        swings = [[-2, 3], [4, -1], [-6, -3], [0, 8]]
+        result = changed_rows.curve(swings, 7)
+        for k in range(5):
+            values = [7+sum(row) for row in itertools.product(*[[0] + s for s in swings])
+                      if sum(v != 0 for v in row) <= k]
+            self.assertEqual(result[k], [min(values), max(values)])
+        for name, first in (("any", 9), ("reading", 10), ("first_only", 11), ("single_only", None)):
+            curve = self.c["curves"][name]
+            self.assertEqual(next((i for i, (lo, hi) in enumerate(curve) if lo < 0), None), first)
+        self.assertEqual(self.c["curves"]["single_only"][-1], [22, 108])
+
+    def test_related_coverage_and_leave_one(self):
+        check = self.c["focus"]
+        self.assertEqual(sum(n > 0 for n in check["keep_one"].values()), 7)
+        ids = set(self.s["business_angle"]["selected_ids"])
+        ep = sensitivity.scenario(self.ep, set(sum(check["related"], [])))
+        retained = ids & set(ep.row_ids)
+        switched = sensitivity.scenario(ep, retained, dict.fromkeys(retained, 2))
+        for data, key in [(ep, "drop_related_original"), (switched, "drop_related_variant")]:
+            a, m = (data.predictions == data.truth).sum(axis=(0, 2))
+            self.assertEqual(m-a, check[key])
+        self.assertEqual((check["drop_related_original"], check["drop_related_variant"]), (66, 4))
+
+    def test_reject_invalid_label_ids_and_drift(self):
+        i = int(self.ep.row_ids[0])
+        for ids, labels in [({-1}, None), ({i}, {}), ({i}, {i: True}), ({i}, {i: 4}),
+                            (set(self.ep.row_ids), None)]:
+            with self.assertRaises(ValueError):
+                sensitivity.scenario(self.ep, ids, labels)
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder) / "reading.csv"
+            data = changed_rows.READING.read_text(encoding="utf-8").splitlines()
+            for bad in [data + [data[-1]], data[:-1], [data[0], *reversed(data[1:])]]:
+                p.write_text("\n".join(bad) + "\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    changed_rows.read(self.ep, p)
+
+    def test_two_reader_gate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            a, b = [Path(folder) / (k + ".csv") for k in "AB"]
+            for p, choices in [(a, ["Sports", "Business", "World"]), (b, ["Sports", "World", "unclear"])]:
+                with p.open("w", newline="") as f:
+                    w = csv.writer(f)
+                    w.writerow(blind.FIELDS)
+                    for i, c in reversed(list(enumerate(choices))):
+                        w.writerow([p.stem, blind.key(i), c])
+            groups = {"all": {0, 1, 2}}
+            plans, report = blind.join((a, b), groups)
+            self.assertEqual(plans, [("agreement_all", {0}, {0: 1})])
+            self.assertEqual(report["all"], dict(n=3, resolved=1, disagree=1, unclear=1))
+            for pair in [(a, a), (b, a)]:
+                with self.assertRaises(ValueError):
+                    blind.join(pair, groups)
+            rows = b.read_text().splitlines()
+            for bad in [rows[:-1], rows + [rows[-1]], [*rows[:-1], rows[-1].replace("Sports", "unknown")]]:
+                b.write_text("\n".join(bad) + "\n")
+                with self.assertRaises(ValueError):
+                    blind.join((a, b), groups)
+
+    def test_probe_is_matched_and_never_requires_sklearn_here(self):
+        self.assertEqual(cues.mask("Markets (AP)", "AP - Rockets"), ("Markets", "Rockets"))
+        self.assertEqual(cues.mask("Markets", "NEW YORK (Reuters) - News"), ("Markets", "NEW YORK News"))
+        self.assertEqual(cues.mask("AP meets", "Talks with Reuters - pending"),
+                         ("AP meets", "Talks with Reuters - pending"))
+        data = cues.variants()
+        for i in range(0, 64, 4):
+            block = data[i:i+4]
+            self.assertEqual(len({r["pair"] for r in block}), 1)
+            self.assertEqual([(r["angle"], r["source"]) for r in block],
+                             [("a", 0), ("a", 1), ("b", 0), ("b", 1)])
+            for j in (0, 2):
+                self.assertTrue(block[j+1]["text"].endswith(block[j]["text"]))
+        r = cues.transitions([0, 1, 2, 2], [0, 3, 3, 0], [0, 3, 2, 1])
+        self.assertEqual((r["flips"], r["fixes"], r["losses"]), (3, 1, 1))
+
+    def test_output_round_trip(self):
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root)
+            sensitivity.write(out, self.report)
+            self.assertEqual(json.loads((out / "sensitivity.json").read_text())["scenarios"], self.s)
+            for name, n in [("sensitivity", 15*15), ("accuracy_shift", 10), ("changed", 258), ("budgets", 4*259)]:
+                with (out / (name + ".csv")).open(newline="", encoding="utf-8") as f:
+                    self.assertEqual(len(list(csv.DictReader(f))), n)
 
 
 if __name__ == "__main__":

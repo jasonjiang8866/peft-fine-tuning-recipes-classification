@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-Hans"><head><meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>AG News · 标签如何影响优化器比较</title>
+<style>
+:root{--bg:#f4f4ee;--paper:#fffffc;--ink:#112f2d;--muted:#526865;--line:#d6ded9;--sea:#00685a;--warm:#a14523;--cool:#e1f0ea;--light:#f8faf8;--gold:#f4bd79}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans CJK SC","Microsoft Yahei",system-ui,sans-serif;font-variant-numeric:tabular-nums}a{color:inherit}strong,b{font-weight:700}h1,h2,h3,p{margin:0}header{background:#0f3434;color:white;padding:24px 0 34px}
+.page{width:min(1140px,93%);margin:auto}.strip,.between,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.strip,.eyebrow,.tag{font:600 12px/1.6 ui-monospace,monospace;letter-spacing:1.4px}.strip{color:#c8e4d9;border-bottom:1px solid #426361;padding:0 0 15px}.dot{background:#85dfb6;border-radius:50%;width:9px;height:9px;display:inline-block;margin-right:9px}
+header h1{font-size:clamp(27px,3.3vw,43px);letter-spacing:-1px;line-height:1.28;margin:26px 0 14px}header p{color:#dcece6;max-width:880px}header strong{color:#ffce96}.hero{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:18px;margin-top:24px}.hero>div{border-left:2px solid #57847b;padding-left:17px}.hero span,.hero small{display:block;font-size:14px;color:#c8e4d9}.hero b{font:500 clamp(27px,3vw,40px)/1.5 Georgia,serif}
+nav{display:flex;gap:25px;overflow:auto;padding:14px 0 16px;white-space:nowrap;color:var(--sea);font-weight:600;font-size:14px}nav a{display:block;text-decoration:none}nav a:hover{text-decoration:underline}
+section{background:var(--paper);padding:clamp(16px,2.5vw,30px);border:1px solid var(--line);border-radius:15px;margin:0 0 20px;scroll-margin:12px}
+h2{font-size:clamp(21px,2vw,27px);line-height:1.4;margin:4px 0 8px;letter-spacing:-.4px}h3{font-size:18px;margin:0 0 8px}
+.eyebrow{color:var(--sea)}.sub,.foot,small,details p{color:var(--muted);font-size:14px}.sub{max-width:890px;margin-bottom:14px}
+button,select,input{font:inherit;font-size:14px;background:white;color:var(--ink);padding:9px 13px;border:1px solid #c2d2cb;border-radius:8px;max-width:100%}button,select,summary{cursor:pointer}button:hover,select:hover{border-color:var(--sea)}button[aria-pressed=true],.active{background:var(--sea);color:white;border-color:var(--sea)}
+.pills{display:flex;flex-wrap:wrap;gap:4px}.controls{justify-content:flex-start;gap:8px;margin:14px 0}.pills button{font-weight:600}
+.forest{display:grid;grid-template-columns:minmax(230px,1.05fr) 60px minmax(240px,1.4fr) 218px;align-items:center;column-gap:12px}.forestrow{display:contents}.forestrow>*{border-bottom:1px solid #e3e9e5;display:flex;align-items:center;height:43px;font-size:14px}.forestrow .numbers{justify-content:flex-end;gap:10px;font-family:ui-monospace,monospace}.numbers span{font-size:12px;color:var(--muted)}.forestrow.head>*{height:34px;color:var(--muted);font-size:13px}.forestrow.head .axis{justify-content:space-between}.forestrow .track{position:relative;background:linear-gradient(90deg,transparent 49.8%,#7f9591 49.8%,#7f9591 50.2%,transparent 50.2%)}
+.track i{position:absolute;height:4px;border-radius:10px;background:currentColor;opacity:.6}.track b{position:absolute;width:11px;height:11px;border:1px solid #fff;box-shadow:0 0 0 1px currentColor;border-radius:50%;background:currentColor;transform:translateX(-50%)}.plus{color:var(--sea)}.minus{color:var(--warm)}.forestrow:hover>*{background-color:#f5f8f5}.forestrow .desc{gap:8px}.badge{font:600 11px/1.6 ui-monospace,monospace;padding:2px 5px;border-radius:4px;color:#3f5a53;background:#edf2ee}
+.callout{background:#edf5f0;padding:14px 18px;border-radius:8px;margin:18px 0 0;font-size:15px;line-height:1.7}.foot{margin-top:12px}details{margin-top:16px}details summary{color:var(--sea);font-weight:600}details p{margin-top:10px}
+.twocol{display:grid;grid-template-columns:1fr 1fr;gap:20px}.tile{border:1px solid var(--line);padding:18px;background:var(--light);border-radius:12px;min-width:0}
+.wrap{max-width:100%;overflow-x:auto;margin:10px 0 0}table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap}th,td{text-align:right;padding:10px 10px 10px 5px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:550;font-size:13px}td:first-child,th:first-child{text-align:left}tr:last-child td{border:0}tbody tr:hover{background:#f0f6f3}
+.bar{height:14px;border-radius:4px;display:flex;overflow:hidden;background:#eee;margin:6px 0 14px}.bar i{background:#298477}.bar b{background:#c27b50}
+.legend{display:flex;gap:12px;font-size:13px;color:var(--muted);margin-bottom:10px}.legend span:before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;background:#298477;margin-right:5px}.legend span+span:before{background:#c27b50}
+.big{font:500 33px/1.5 Georgia,serif;color:var(--sea)}.rangebox{background:#edf5f0;border-radius:10px;padding:19px}.rangebox input{width:100%;accent-color:var(--sea);padding:0;margin:15px 0}
+#limit{font:500 30px/1.4 ui-monospace,monospace}.rangebox label{display:block}.rangebox select{width:100%;margin-bottom:14px}
+#cases{max-height:475px;overflow:auto;margin-bottom:8px}#cases th{background:#f1f5f2;position:sticky;top:0;z-index:1}#cases td:nth-child(2),#cases th:nth-child(2){text-align:left;max-width:320px;min-width:220px;white-space:normal}
+#filter{flex:1;min-width:165px}#rowcount{font-weight:500;font-size:14px}#classbars{font-size:14px}.pairline{display:flex;align-items:baseline;justify-content:space-between;gap:6px}.pairline b{min-width:48px;text-align:right}
+footer{padding:0 0 42px;font-size:13px;color:var(--muted)}.hint{font-size:14px;color:var(--muted);margin-top:7px}.tag{background:#cce7de;color:#075e4d;border-radius:5px;padding:3px 7px;margin-right:5px}.mono{font-family:ui-monospace,monospace}
+@media(max-width:950px){.forest{grid-template-columns:225px 44px minmax(120px,1fr) 185px;gap:6px}.forestrow>*{font-size:13px}.forestrow .numbers{gap:5px}.numbers span{font-size:11px}.twocol{grid-template-columns:1fr}.hero{grid-template-columns:1fr 1fr}.hero>div{padding-left:12px}}
+@media(max-width:720px){header{padding:16px 0 22px}.strip{font-size:11px;gap:4px}.hero{gap:14px 8px}.hero small{font-size:12px}.hero span{font-size:13px}.page{width:93%}nav{gap:8px 15px;flex-wrap:wrap;font-size:13px}.tile,.rangebox{padding:12px}.forest{display:block}.forestrow{display:grid;grid-template-columns:1fr auto;gap:0 7px;padding:7px 0;border-bottom:1px solid #e3e9e5}.forestrow>*{border-bottom:none;height:29px;font-size:13px}.forestrow .n{justify-content:flex-end}.forestrow .n:before{content:'n = '}.forestrow .track,.forestrow .axis{grid-column:1/3;height:23px}.forestrow .numbers{grid-column:1/3;justify-content:space-between;font-size:14px}.numbers span{font-size:13px}.head .numbers,.head .n,.head .desc{display:none}.forestrow .desc{gap:4px}.pills button{padding:8px 9px;font-size:12px}#scope{display:grid;grid-template-columns:1fr 1fr}.pills{margin-bottom:5px}.controls>*{min-width:0}.controls select{max-width:100%}#cases td:nth-child(2){min-width:166px}h3{font-size:17px}.callout{padding:12px;font-size:14px}.sub{margin-top:5px}section{margin-bottom:14px}th,td{font-size:13px;padding:8px 5px}.big{font-size:29px}}
+@media print{header{background:white;color:var(--ink)}header p,.strip,.hero span,.hero small,header strong{color:var(--ink)}nav,button,select,input,#lookup{display:none}section{break-inside:avoid}.page{width:100%}*{print-color-adjust:exact}}
+</style></head><body>
+<header><div class="page"><div class="strip"><span><i class="dot"></i>AG NEWS　/　QWEN3.5–2B</span><span>200 STEPS　·　17 PAIRS</span><a href="index.html">← 报告目录</a></div>
+<h1>哪些标签会改变 Muon 与 AdamW 的比较？</h1>
+<p>排除 32 条全错新闻后，两个优化器的差距几乎不变。另有 258 条新闻曾出现同一种子下只有一方答对的情况。其中，<strong>商业与科技的分类边界</strong>对差距影响较大。所有情景均保留官方成绩。</p>
+<div class="hero"><div><span>准确率差（百分点）</span><b>+0.431</b><small>95% 区间 −0.144 ～ +1.040</small></div><div><span>Macro F1 差（百分点）</span><b>+0.428</b><small>95% 区间 −0.143 ～ +1.040</small></div><div><span>Weighted F1 差（百分点）</span><b>+0.426</b><small>95% 区间 −0.142 ～ +1.030</small></div><div><span>净正确次数</span><b>+75</b><small>451 次修正，376 次退化</small></div></div></div></header>
+<div class="page"><nav><a href="#sensitivity">01　配对区间</a><a href="#decompose">02　分歧来源</a><a href="#bound">03　改标范围</a><a href="#probe">04　线索实验</a><a href="#lookup">05　逐条审读</a></nav>
+<section id="sensitivity"><div class="between"><div><div class="eyebrow">01　/　PAIRED RESCORING</div><h2>15 种计分情景的区间都覆盖零</h2></div>
+<div class="pills" id="metric"><button data-m="accuracy" aria-pressed="true">Accuracy</button><button data-m="macro_f1" aria-pressed="false">Macro F1</button><button data-m="weighted_f1" aria-pressed="false">Weighted F1</button></div></div>
+<p class="sub">点是 17 个种子上 Muon 减 AdamW 的平均差，横线是 20,000 次配对重采样的 95% 区间。单位均为百分点。正数偏向 Muon，负数偏向 AdamW。</p>
+<div id="scope" class="pills"><button data-s="main" aria-pressed="true">关键情景</button><button data-s="p1" aria-pressed="false">P1　全错 32 条</button><button data-s="p2" aria-pressed="false">P2　分歧 258 条</button><button data-s="all" aria-pressed="false">全部</button></div>
+<div class="forest" id="forest"></div>
+<div class="callout" id="note"></div>
+<details><summary>展开两侧绝对成绩、分母与种子胜负</summary><div class="wrap"><table><thead><tr><th>情景</th><th>保留</th><th>改标</th><th>AdamW %</th><th>Muon %</th><th>修正 / 退化</th><th>胜 / 平 / 负</th></tr></thead><tbody id="scores"></tbody></table></div>
+<p>官方计分使用 1,024 条测试样本。排除按样本删除，每个种子、优化器同步删除。首读替代只更换共同参照标签，模型输出保持不变。重新计分每个种子各自的混淆矩阵，Macro F1 等权平均四类 F1，Weighted F1 按情景内的真实类别样本量加权。上表最后一列按当前选定指标统计 Muon 的种子胜平负。</p></details>
+<details id="effect"><summary>改标本身让 Accuracy 差值移动了多少？</summary>
+<p>这里直接计算新差值减原差值，两个版本共用原标类别分层、样本和种子抽样。只包括分母不变的情景。首选替代 43 条双解时，差值移动了 −0.448 个百分点，替代后的差值为 −0.017 个百分点。前者衡量标签口径的影响，后者回答哪一方表现更好。</p>
+<div class="wrap"><table><thead><tr><th>情景</th><th>差值移动量</th><th>移动量的 95% 区间</th></tr></thead><tbody id="shifts"></tbody></table></div><p>12 条高置信疑点对应的平均移动量为零。第 5597 条在两边都得到 14 票 Business 和 3 票 Sci/Tech，但种子 45、48、52、55 的投票有差异，因此重采样后的移动量仍有波动。</p></details>
+</section>
+<section id="decompose"><div class="eyebrow">02　/　DISAGREEMENT</div><h2>分清两批不同的 32 条</h2>
+<p class="sub">P1 的 32 条在 34 次预测中全部判错。P2 从另外 258 条中识别出 32 条单一首读与原标不同的新闻。单一首读只代表一次判断，无法确认错标。</p>
+<div class="twocol"><div class="tile"><h3>按原始类别统计配对事件</h3><div class="legend"><span>修正</span><span>退化</span></div><div id="classbars"></div><div class="hint">横条长度表示事件总量，按最多的 313 次缩放。每条样本最多贡献 17 次事件。一个类别的净贡献可以超过总体净差。</div></div>
+<div class="tile"><h3>按文本首读拆分 258 条</h3><div class="wrap"><table><thead><tr><th>原标与首读</th><th>条数</th><th>原净值</th><th>首选净值</th></tr></thead><tbody id="groups"></tbody></table></div>
+<div class="hint">119 条有第二种合理解释。将全部首选作为情景标签，实际改变 94 条，净值由 +75 变成 −33。仅看单一首读有分歧的 32 条，替换后总体仍为 +55。</div></div></div>
+<h3 style="margin-top:22px">43 条双重解读的新闻，给出三种一致口径</h3>
+<p class="sub">先纳入同时能读作 Business 和 Sci/Tech 的全部 43 条，原标有 35 条科技和 8 条商业。再对整组应用同一规则，其他 981 条完全保持原状。</p>
+<div class="wrap"><table><thead><tr><th>计分口径</th><th>实际变化</th><th>净正确</th><th>Accuracy</th><th>Macro F1</th><th>Weighted F1</th></tr></thead><tbody id="dual"></tbody></table></div>
+<div class="callout"><strong>为什么单列 24 条会得到 −5？</strong> 有 24 条原标为科技，首选为商业，备选仍为科技。只换这 24 条会把它们的贡献从 +40 变为 −40。其余 19 条也有两种读法，统一按商业计入整个 43 条时，净值回到 +25。前一种定向选组是事后探索。</div>
+<details><summary>反转对单条新闻和相近报道有多敏感？</summary><p>将上述 24 条中的任一条恢复原标，24 种结果中有 7 种回到正值。若两种计分都去除手机销量（1066、1183）和平板电视（5233、5293）两组相关报道，原标净差为 +66，定向替换后为 +4。两组均经文本核读，主题相近不足以认定报道重复。</p></details>
+</section>
+<section id="bound"><div class="eyebrow">03　/　EXACT ACCURACY BOUNDS</div><h2>允许改动若干条时，准确率差值能走多远？</h2>
+<div class="twocol"><div class="rangebox"><label for="rule">每条新闻可以使用的类别</label><select id="rule"><option value="single_only">单一首读分歧的 32 条，仅可改用首选</option><option value="first_only">所有 258 条，仅可改用首选</option><option value="reading">所有 258 条，可改用首选或备选</option><option value="any">所有 258 条，四类任选</option></select><label for="budget">最多改动 <b id="budgetN">9</b> 条</label><input id="budget" type="range" value="9" min="0" max="32" step="1"><div id="limit"></div><div id="pp"></div></div>
+<div><p class="sub">每条新闻在两个优化器和所有种子中共用同一标签。取每条允许选择的最小或最大净分变化，按影响大小相加。分母保持 17,408 次配对。</p><p id="boundnote"></p><p class="foot">这是给定预测下的极值分析。它不能估算真实错标概率，也不能把准确率的范围套用到 F1。另 6 条只在错误去向上有差异的新闻保留原标。</p></div></div>
+</section>
+<section id="probe"><div class="eyebrow">04　/　HELD-OUT CUE PROBE</div><h2>遮蔽媒体标记后，线性模型的准确率下降</h2>
+<p class="sub">固定的 TF-IDF + LinearSVC 使用 8,192 条拟合样本。在训练集预留的 12,000 条中，剔除原验证集 1,024 条及与拟合或验证文本规范化后完全相同的 3 条，保留 10,973 条。没有使用测试集新闻做替换实验。</p>
+<div class="wrap"><table><thead><tr><th>操作</th><th>样本</th><th>预测改变</th><th>改对</th><th>改错</th><th>仍错但换类</th><th>Accuracy 前 → 后</th><th>Macro F1 差</th><th>Weighted F1 差</th></tr></thead><tbody id="cues"></tbody></table></div>
+<div class="twocol" style="margin-top:18px"><div class="tile"><h3>高管任免与运动员</h3><div class="big">2 / 8</div><p>无媒体名时，换成运动员角度的标题，8 条中有 2 条从 Business 转向 Sports。加上 ESPN.com 后，换标题影响 1 条。</p></div><div class="tile"><h3>公共政策与科学证据</h3><div class="big">1 / 8</div><p>无媒体名时，改用科学角度的标题，仅 1 条从 Business 转向 Sci/Tech。所有标题下都没有 World 预测，无法凭此确认政策线索的作用。</p></div></div>
+<p class="foot">16 段新写的英文材料，每段交叉两种标题和有无来源，共 64 个版本，仅观察预测是否改变。固定正文后，32 次加入来源的配对只有 1 次改变类别。以上均为线性模型结果，尚未在 Qwen 上运行这些变体。</p>
+</section>
+<section id="lookup"><div class="eyebrow">05　/　ROW EXPLORER</div><div class="between"><h2>逐条查阅 290 条判断</h2><span id="rowcount"></span></div>
+<p class="sub">编号为 AG News 测试 CSV 的零起始行号。表中净值是该行 17 个种子中 Muon 正确次数减 AdamW 正确次数。英文短评来自首读或原审读记录。</p>
+<div class="controls"><select id="cohort" aria-label="样本组"><option value="focus">24 条科技转商业情景</option><option value="dual">43 条商业与科技双解</option><option value="single">32 条单选分歧</option><option value="changed">全部 258 条分歧</option><option value="miss">32 条全部判错</option><option value="all">全部 290 条</option></select>
+<select id="cls" aria-label="原标类别"><option value="">全部原标</option><option>World</option><option>Sports</option><option>Business</option><option>Sci/Tech</option></select><input id="filter" type="search" aria-label="按行号或短评查找" placeholder="输入行号或英文关键词"><button id="clear">清除筛选</button></div>
+<div class="wrap" id="cases"><table><thead><tr><th>ID</th><th>主题或审读要点</th><th>原标</th><th>首选</th><th>备选</th><th>修正</th><th>退化</th><th>原净值</th><th>首选净值</th></tr></thead><tbody id="rows"></tbody></table></div><p class="hint">较窄的屏幕可横向滑动查看各列。每个情景单独与官方标签对照。</p>
+</section>
+<section><h3>证据边界与复核方式</h3>
+<p class="sub">数据来自 <a href="https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/pull/31">PR #31 的冻结预测</a> 和 <a href="https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/pull/36">PR #36 的 32 条记录</a>。固定步数测试只取 17 × 2 × 1,024 条预测，未混入等时训练结果。分类别重采样样本，各次运行内部重采样种子对，两侧共享抽样。区间以当前样本分组和标签情景为条件，未包含审读分歧、选组过程或同事件依赖带来的不确定性。</p>
+<p class="sub">首读由一次模型辅助审读给出，展示文本时隐藏了标签和票数。审读者了解先前研究，两人独立复标仍待完成。测试集仅用于回顾分析，未用于调参、改动训练流程或重选种子。所有图表数据内嵌，离线可用。</p></section>
+<footer>QWEN3.5–2B　/　AG NEWS　·　CPU REPLAY　·　2026-12-23</footer></div>
+<script>
+"use strict";
+const data=__INPUT__;
+__SCRIPT__
+</script></body></html>

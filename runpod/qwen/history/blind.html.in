@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-Hans"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>AG News · 独立审读</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:820px;padding:clamp(15px,4vw,38px);background:#f3f4ef;color:#1a332d;font:16px/1.6 system-ui,sans-serif}
+header,nav,footer,.wrap{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{letter-spacing:1px;font-weight:650;font-size:14px}h1{font-size:clamp(24px,5vw,34px);line-height:1.22;margin:8px 0 14px;font-family:Georgia,serif}
+main{background:#fff;border:1px solid #d1dcd7;border-radius:16px;padding:clamp(15px,4vw,32px);overflow-wrap:anywhere}
+main p{font:20px/1.55 Georgia,serif;color:#263c38}small,summary,footer,p{color:#4b625c}progress{width:100%;accent-color:#08705a;height:8px;margin:12px 0}
+button,select,.upload{color:#143d34;cursor:pointer;padding:10px 13px;border:1px solid #b4c6bf;font:inherit;background:white;border-radius:9px}
+button:hover,.upload:hover{border-color:#12705c;background:#f3fcf9}button[aria-pressed=true],.primary,.primary:hover{background:#075e4d;color:white}button:disabled{opacity:.45;cursor:auto}
+#choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(102px,1fr));gap:7px;margin:18px 0}
+#choices button{padding:12px 5px}nav,footer{margin-top:18px}footer{font-size:14px}
+details{margin:14px 0}summary{cursor:pointer}details p{margin:6px 0;font-size:15px}
+#status{font-size:14px}#card[hidden]{display:none}#count{font-variant-numeric:tabular-nums}
+</style>
+<header><span>AG NEWS　/　独立审读</span>
+<label>审读人 <select id="role"><option value="">选择代号</option><option>A</option><option>B</option></select></label></header>
+<p>请独立阅读英文标题和摘要，按报道的主要事件选一类。若两类都合理、信息太少或文本有冲突，请选「不确定」。</p>
+<details><summary>查看四类口径与操作说明</summary>
+<p>World 包括国际、公共政策与社会新闻。Sports 包括赛事和运动员。Business 包括企业经营、交易、市场和金融。Sci/Tech 包括研究、医学发现、技术及产品。以报道的主要事件为准。</p>
+<p>两位审读人各自使用一份空白页面，分别选 A 或 B，不交换判断。点击选项后进入下一条，可返回修改。进度自动保存在当前浏览器，浏览器限制本地存储时请导出 CSV。可在同一代号下导入导出的进度。请勿公开分发含原文的页面。</p></details>
+<div id="card" hidden><div class="wrap"><b id="count"></b><small id="position"></small></div><progress id="bar" max="290"></progress>
+<main><small>HEADLINE &amp; DESCRIPTION</small><h1 id="title" lang="en"></h1><p id="body" lang="en"></p></main>
+<div id="choices"></div><nav><button id="prev">← 上一条</button><button id="next">下一条 →</button><button id="empty">下一条未读</button></nav>
+<footer><span id="status" role="status"></span><div class="wrap"><button id="upload">导入进度</button><input hidden type="file" accept=".csv" id="file"><button id="save" class="primary">导出 CSV</button></div></footer></div>
+<script>
+"use strict";
+const stories=__STORIES__,labels=["World","Sports","Business","Sci/Tech","unclear"];
+const $=s=>document.getElementById(s), known=new Set(stories.map(x=>x[0]));
+let role="", index=0, answers=new Map();
+function saveLocal(){
+ try{localStorage.setItem("ag290-v1-"+role,JSON.stringify([...answers]));$("status").textContent="已保存到本机"}
+ catch{$("status").textContent="请导出 CSV 保存进度"}
+}
+function show(){
+ const [k,t,b]=stories[index];
+ $("title").textContent=t;$("body").textContent=b;
+ $("count").textContent="已标注 "+answers.size+" / "+stories.length;
+ $("position").textContent="第 "+(index+1)+" 条";$("bar").value=answers.size;
+ $("prev").disabled=index===0;$("next").disabled=index===stories.length-1;
+ $("empty").disabled=answers.size===stories.length;
+ $("save").textContent=answers.size===stories.length?"导出完整 CSV":"导出进度 CSV";
+ [...$("choices").children].forEach((btn,n)=>btn.setAttribute("aria-pressed",String(answers.get(k)===labels[n])));
+}
+function firstEmpty(start){
+ for(let n=0;n<stories.length;n++){
+  const i=(start+n)%stories.length;if(!answers.has(stories[i][0])){index=i;break}
+ }
+ show();
+}
+function checked(rows){
+ const m=new Map();
+ for(const [k,v] of rows){
+  if(!known.has(k)||!labels.includes(v)||m.has(k))throw Error();
+  m.set(k,v);
+ }
+ return m;
+}
+$("role").onchange=()=>{
+ role=$("role").value;$("card").hidden=!role;
+ if(!role)return;
+ answers=new Map();index=0;
+ try{answers=checked(JSON.parse(localStorage.getItem("ag290-v1-"+role)||"[]"));$("status").textContent="仅在本机读取"}
+ catch{$("status").textContent="请用 CSV 备份进度"}
+ firstEmpty(0);
+};
+labels.forEach((label,n)=>{
+ const btn=document.createElement("button");btn.textContent=n===4?"不确定":label;
+ btn.onclick=()=>{answers.set(stories[index][0],label);saveLocal();firstEmpty(index+1)};
+ $("choices").append(btn);
+});
+$("prev").onclick=()=>{if(index>0)index--;show()};
+$("next").onclick=()=>{if(index+1<stories.length)index++;show()};
+$("empty").onclick=()=>firstEmpty(index+1);
+$("save").onclick=()=>{
+ const rows=["reader,key,choice",...stories.filter(([k])=>answers.has(k)).map(([k])=>[role,k,answers.get(k)].join(","))];
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([rows.join("\n")+"\n"],{type:"text/csv"}));
+ a.download="AG-News-"+role+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+};
+$("upload").onclick=()=>$("file").click();
+$("file").onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ const current=role;
+ try{
+  const lines=(await f.text()).trim().split(/\r?\n/);
+  if(role!==current||lines.shift()!=="reader,key,choice"||!lines.length)throw Error();
+  const map=checked(lines.map(line=>{const parts=line.split(",");if(parts.length!==3||parts[0]!==role)throw Error();return parts.slice(1)}));
+  if(answers.size&&!confirm("用 CSV 替换当前代号的本机进度？"))return;
+  answers=map;saveLocal();firstEmpty(0);
+ }catch{$("status").textContent="导入失败，请检查代号和 CSV 内容"}
+ finally{e.target.value=""}
+};
+</script></html>

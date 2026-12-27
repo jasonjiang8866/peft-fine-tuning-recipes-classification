@@ -30,6 +30,7 @@ h3{font-size:clamp(20px,2.4vw,27px);letter-spacing:-.035em;line-height:1.35}
 .bar .cap{color:var(--muted);letter-spacing:.055em}
 .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 .card{display:flex;flex-direction:column;padding:24px 26px 21px;gap:12px;background:var(--white);text-decoration:none;color:inherit;border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 15px #182e3504}
+.card.sensitivity{grid-column:1/-1}
 .card:hover{border-color:var(--green);box-shadow:0 6px 19px #17352f0c}
 .card>p{font-size:15px;color:var(--muted)}
 .byline{font-size:13px}
@@ -127,6 +128,13 @@ footer{margin-top:32px;border-top:1px solid var(--line);padding:20px 0 39px;font
 <div class="labels" aria-hidden="true"><span style="flex:15"></span><span style="flex:15"></span><span style="flex:2"></span></div>
 <div class="caption"><span>15 条标签疑点</span><span>15 条类别边界</span><span>2 条盲点候选</span></div>
 <div class="bottom"><span>分析与原始数据行号</span><strong>查看复核依据 →</strong></div>
+</a>
+<a class="card sensitivity" href="AG-News-Sensitivity.html">
+<div class="byline"><small>标签敏感性</small><span class="badge">15 种情景 · 20,000 次配对重采样</span></div>
+<h3>商业和科技的分类边界，会改变比较结果吗？</h3>
+<div class="stat"><b>+0.426 → +0.444</b><span>排除 32 条全错样本前后的加权 F1 差值（百分点）</span></div>
+<p>另有 258 条新闻曾在同一种子下只有一方答对。切换计分口径，查看这些分歧怎样影响准确率、宏平均 F1 和加权 F1。三项指标在所有情景的 95% 区间均覆盖零。</p>
+<div class="bottom"><span>逐条审读 · 标签替换 · 线性模型对照</span><strong>查看敏感性分析 →</strong></div>
 </a>
 </div>
 </section>

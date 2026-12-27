@@ -132,12 +132,8 @@ def check_sources(folder, endpoints, review):
     return train, test
 
 
-def replay_lexical(train, test, endpoints, review):
-    """Fit one fixed lexical comparator on the reconstructed candidate pool."""
-    from sklearn.feature_extraction.text import TfidfVectorizer
-    from sklearn.metrics import f1_score
-    from sklearn.svm import LinearSVC
-
+def lexical_split(train, validation_ids):
+    """Recover the original fitting pool and the rest of the train holdout."""
     def split(labels, per_class):
         # AG News has equal class sizes and both requested splits divide exactly.
         rng = np.random.default_rng(42)
@@ -153,17 +149,35 @@ def replay_lexical(train, test, endpoints, review):
     chosen = np.random.default_rng(42).permutation(pool)[:8192]
     val, _ = split(labels[holdout], 256)
     validation = holdout[np.random.default_rng(42).permutation(val)]
-    if not np.array_equal(validation, endpoints["fixed_200_validation"].row_ids):
+    if not np.array_equal(validation, validation_ids):
         raise ValueError("Unexpected validation order")
 
-    def text(row):
-        return decode(row[1] + " " + row[2]).replace("\\", " ")
+    return chosen, np.setdiff1d(holdout, validation)
 
+
+def lexical_text(row):
+    return decode(row[1] + " " + row[2]).replace("\\", " ")
+
+
+def fit_lexical(train, chosen):
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.svm import LinearSVC
+
+    labels = np.array([row[0] for row in train])
     vectorizer = TfidfVectorizer(sublinear_tf=True, ngram_range=(1, 2), min_df=2)
-    features = vectorizer.fit_transform(text(train[i]) for i in chosen)
+    features = vectorizer.fit_transform(lexical_text(train[i]) for i in chosen)
     model = LinearSVC(C=1.0, random_state=42).fit(features, labels[chosen])
+    return vectorizer, model
+
+
+def replay_lexical(train, test, endpoints, review):
+    """Fit one fixed lexical comparator on the reconstructed candidate pool."""
+    from sklearn.metrics import f1_score
+
+    chosen, _ = lexical_split(train, endpoints["fixed_200_validation"].row_ids)
+    vectorizer, model = fit_lexical(train, chosen)
     fixed = endpoints["fixed_200_test"]
-    predicted = model.predict(vectorizer.transform(text(test[i]) for i in fixed.row_ids))
+    predicted = model.predict(vectorizer.transform(lexical_text(test[i]) for i in fixed.row_ids))
     for i, y in zip(fixed.row_ids, predicted):
         if i in review and review[i]["linear_svc"] != es.CLASSES[y]:
             raise ValueError(f"LinearSVC prediction mismatch at {i}")
