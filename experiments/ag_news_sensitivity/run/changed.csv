@@ -1,0 +1,259 @@
+row_id,original,first_read,alternate,group,topic,corrections,regressions,net,net_if_first,swing,net_if_World,net_if_Sports,net_if_Business,net_if_Sci_Tech
+24,Sci/Tech,Business,,single_different,Securities brokerage competition,1,0,1,1,0,-2,0,1,1
+80,World,World,,single_same,Presidential election polling,1,0,1,1,0,1,0,-1,0
+91,Business,Business,,single_same,Consumer credit rates,1,1,0,0,0,0,0,0,0
+106,World,Business,,single_different,Stocks and consumer prices,2,1,1,-1,-2,1,0,-1,0
+231,Sports,Sports,,single_same,Doping scandal coverage,4,1,3,3,0,-3,3,0,0
+317,Business,Business,,single_same,Purchase of internet retailer,1,5,-4,-4,0,0,0,-4,4
+337,Business,Business,,single_same,Housing and spending commentary,0,2,-2,-2,0,0,2,-2,0
+372,World,Sports,,single_different,Athletics qualifying times,0,1,-1,1,2,-1,1,0,0
+436,Business,World,Business,two_second,Student spending survey,3,3,0,-1,-1,-1,0,0,1
+462,Sci/Tech,Sci/Tech,World,two_first,International space mission,1,0,1,1,0,-1,0,0,1
+585,Business,Business,Sci/Tech,two_first,Automotive product repair programme,0,3,-3,-3,0,0,0,-3,3
+623,Sci/Tech,World,,single_different,Government employee disciplinary action,5,0,5,-4,-9,-4,0,-1,5
+633,Sci/Tech,Sci/Tech,World,two_first,Threat of online attacks,2,0,2,2,0,-2,0,0,2
+676,World,Sports,,single_different,Olympic football result,0,1,-1,1,2,-1,1,0,0
+696,Sports,Sports,,single_same,Diving medal results,1,0,1,1,0,-1,1,0,0
+712,Business,Business,,single_same,Aircraft order,1,0,1,1,0,-1,0,1,0
+762,Business,Sci/Tech,Business,two_second,Phone software defect and earnings impact,1,2,-1,1,2,0,0,-1,1
+802,World,World,,single_same,Coastal storm warning,2,1,1,1,0,1,0,0,-1
+806,Business,Sci/Tech,World,two_neither,Treatment and advisory panel review,1,2,-1,0,1,1,0,-1,0
+819,World,World,,single_same,Security response to plane crashes,4,2,2,2,0,2,0,-2,0
+828,World,World,,single_same,Religious symbols law,2,2,0,0,0,0,1,1,-2
+930,World,Business,World,two_second,Pipeline attacks and export volumes,1,6,-5,5,10,-5,0,5,0
+963,Business,Business,World,two_first,Tariff and subsidy dispute,1,0,1,1,0,-1,0,1,0
+1005,Sci/Tech,World,,single_different,Staged entertainment and fan culture,2,0,2,-2,-4,-2,0,0,2
+1017,World,World,,single_same,Museum visitors and popular fiction,0,4,-4,-4,0,-4,0,1,3
+1062,Business,Business,,single_same,Financial leadership change,3,5,-2,-2,0,0,0,-2,2
+1066,Sci/Tech,Business,Sci/Tech,two_second,Phone shipment figures,3,2,1,-1,-2,0,0,-1,1
+1157,Sports,Sports,,single_same,Tennis match result,1,0,1,1,0,0,1,-1,0
+1168,World,Business,World,two_second,Regional trade integration,3,2,1,-1,-2,1,0,-1,0
+1183,Sci/Tech,Business,Sci/Tech,two_second,Phone shipments and market share,4,1,3,-3,-6,0,0,-3,3
+1220,World,World,,single_same,Natural disaster preparedness,4,0,4,4,0,4,0,0,-4
+1225,World,World,,single_same,Police public safety warning,0,1,-1,-1,0,-1,0,0,1
+1230,Sci/Tech,Sci/Tech,,single_same,Technology community publication closure,0,1,-1,-1,0,0,1,0,-1
+1289,Business,Business,,single_same,Insured hurricane losses,4,4,0,0,0,2,0,0,-2
+1333,Sci/Tech,Sci/Tech,World,two_first,Voting system paper trail,2,1,1,1,0,-1,0,0,1
+1375,Sci/Tech,Sci/Tech,Business,two_first,Product design and competitive strategy,0,1,-1,-1,0,0,0,1,-1
+1427,Sci/Tech,Sci/Tech,World,two_first,Worm author charged,0,1,-1,-1,0,1,0,0,-1
+1436,World,World,,single_same,East Asian cooperation,3,3,0,0,0,0,0,0,0
+1438,Business,Business,Sci/Tech,two_first,Music download pricing change,3,4,-1,-1,0,0,0,-1,1
+1451,Business,Business,,single_same,Regulatory news moves pharmaceutical stocks,6,0,6,6,0,-1,0,6,-5
+1466,World,Sports,,single_different,Football half-time score,1,0,1,-1,-2,1,-1,0,0
+1481,Business,Business,,single_same,Bookshop bankruptcy,1,0,1,1,0,0,0,1,-1
+1512,Sci/Tech,World,Sci/Tech,two_second,Free speech decision on online blocking,2,0,2,-1,-3,-1,0,-1,2
+1527,Business,World,,single_different,Hurricane preparedness,1,2,-1,2,3,2,0,-1,-1
+1612,Business,Business,Sci/Tech,two_first,Technology trade secret settlement,1,3,-2,-2,0,0,0,-2,2
+1633,Sci/Tech,Sci/Tech,World,two_first,Medical device adoption and public readiness,1,0,1,1,0,-1,0,0,1
+1713,Business,Business,,single_same,End of commercial joint venture,4,4,0,0,0,0,0,0,0
+1781,Sci/Tech,World,,single_different,Urbanisation policy challenge,2,2,0,2,2,2,0,-2,0
+1783,Business,Business,World,two_first,Securities case sentencing,0,1,-1,-1,0,1,0,-1,0
+1792,Business,Business,,single_same,Technology stock performance,1,1,0,0,0,0,0,0,0
+1796,Business,Business,,single_same,Currency trading solicitation,2,2,0,0,0,0,0,0,0
+1855,Sci/Tech,Business,,single_different,Acquisition in digital music market,2,0,2,-2,-4,0,0,-2,2
+1896,Business,Business,World,two_first,Aircraft subsidy negotiations,1,3,-2,-2,0,2,0,-2,0
+1912,World,World,,single_same,Death of a singer,3,1,2,2,0,2,0,0,-2
+1918,Sci/Tech,Business,Sci/Tech,two_second,Manufacturing investment for displays,4,1,3,-3,-6,0,0,-3,3
+1919,Sci/Tech,World,Sci/Tech,two_second,Hurricane forecast and damage,0,1,-1,3,4,3,0,-2,-1
+1926,Business,Business,World,two_first,Insurance burden after two storms,2,0,2,2,0,0,0,2,-2
+1944,Sports,Sports,,single_same,Football scoring record,1,0,1,1,0,-1,1,0,0
+1989,Business,Business,World,two_first,Economic recovery after hurricanes,0,1,-1,-1,0,1,0,-1,0
+2011,World,World,,single_same,Court ruling on ballot access,1,0,1,1,0,1,0,-1,0
+2040,Sports,Sports,,single_same,Player season preparations,0,3,-3,-3,0,0,-3,3,0
+2091,Business,Business,,single_same,Takeover tactics,2,1,1,1,0,0,0,1,-1
+2094,Sci/Tech,World,Sci/Tech,two_second,Wildlife conservation in conflict zone,1,2,-1,2,3,2,0,-1,-1
+2097,Sports,Sports,,single_same,Athletics awards,1,0,1,1,0,-1,1,0,0
+2166,Sci/Tech,Business,Sci/Tech,two_second,Network equipment distribution partnership,1,0,1,-1,-2,0,0,-1,1
+2175,Business,Business,,single_same,Oil pricing and demand,0,1,-1,-1,0,1,0,-1,0
+2177,Sci/Tech,Business,Sci/Tech,two_second,Search advertising revenue growth,4,1,3,-3,-6,0,0,-3,3
+2198,Business,Business,World,two_first,Interpretation of insurance coverage,2,5,-3,-3,0,4,0,-3,-1
+2265,Sports,Sports,Business,two_first,Cricket broadcasting rights,0,1,-1,-1,0,1,-1,0,0
+2266,Sci/Tech,Sci/Tech,,single_same,Planetary observations,3,0,3,3,0,0,0,-3,3
+2274,Sci/Tech,Sci/Tech,Business,two_first,Online product return tracking service,1,2,-1,-1,0,0,0,1,-1
+2296,Business,Business,Sci/Tech,two_first,Vendor reassures customers,2,3,-1,-1,0,0,0,-1,1
+2353,Sci/Tech,Business,Sci/Tech,two_second,Console game pricing,5,2,3,-3,-6,0,0,-3,3
+2354,Business,Business,,single_same,Executive financial reporting charges,2,4,-2,-2,0,0,0,-2,2
+2374,Sci/Tech,Sci/Tech,World,two_first,Malware response by telecom regulator,3,0,3,3,0,-2,0,-1,3
+2379,Sci/Tech,World,Sci/Tech,two_second,Dictionary trends and online culture,1,0,1,0,-1,0,0,-1,1
+2400,World,Sci/Tech,,single_different,Experiment on detecting disease,0,1,-1,1,2,-1,0,0,1
+2427,Business,World,Business,two_second,Airport strikes and disruption,3,4,-1,1,2,1,0,-1,0
+2521,Sci/Tech,World,Sci/Tech,two_second,Soldier accounts published online,1,2,-1,1,2,1,0,0,-1
+2542,Sci/Tech,Business,Sci/Tech,two_second,Online marketplace stays open,5,1,4,-4,-8,0,0,-4,4
+2576,Sci/Tech,World,,single_different,Personal account of community service,4,2,2,-1,-3,-1,0,-1,2
+2594,Business,Business,,single_same,Automotive service company outlook,1,0,1,1,0,0,0,1,-1
+2625,Sci/Tech,Business,,single_different,Senior executive promotions,1,1,0,0,0,0,0,0,0
+2657,World,World,,single_same,International security dispute,1,0,1,1,0,1,0,-1,0
+2675,Business,Business,,single_same,Job cuts and severance expense,2,2,0,0,0,0,0,0,0
+2704,World,World,,single_same,Earthquake felt across California,4,2,2,2,0,2,0,0,-2
+2714,Business,Business,Sci/Tech,two_first,Patent damages over medical device,1,1,0,0,0,0,0,0,0
+2726,Business,Business,,single_same,Share valuation after listing,0,2,-2,-2,0,0,0,-2,2
+2750,Business,Business,Sci/Tech,two_first,Banknote design against counterfeiting,6,0,6,6,0,-1,0,6,-5
+2787,Sci/Tech,Sci/Tech,,single_same,Private spacecraft flight,5,1,4,4,0,0,-4,0,4
+2791,Business,Business,,single_same,Film distribution partnership,3,4,-1,-1,0,0,0,-1,1
+2847,World,Business,World,two_second,Interregional trade negotiations,4,0,4,-4,-8,4,0,-4,0
+2857,Business,Business,,single_same,Toy company product strategy,2,0,2,2,0,0,0,2,-2
+2935,Business,Business,,single_same,Acquisition price and customers,3,3,0,0,0,0,0,0,0
+2938,Business,Business,World,two_first,Labour dispute at hotels,0,1,-1,-1,0,1,0,-1,0
+2940,Business,Business,,single_same,Acquisition of internet access operations,2,4,-2,-2,0,0,0,-2,2
+2951,Sports,Sports,Business,two_first,Cricket broadcast rights dispute,2,4,-2,-2,0,2,-2,0,0
+2952,Business,Business,,single_same,Growth ranking of companies,2,2,0,0,0,0,0,0,0
+2959,World,World,,single_same,Civil rights petition,2,0,2,2,0,2,0,0,-2
+2974,Business,Business,,single_same,Store closures and job cuts,0,1,-1,-1,0,0,0,-1,1
+2982,Sci/Tech,Business,Sci/Tech,two_second,Overseas technology markets,5,1,4,-4,-8,0,0,-4,4
+3035,Business,Business,,single_same,Telecom equity investment history,1,3,-2,-2,0,0,0,-2,2
+3059,Sci/Tech,Sci/Tech,Business,two_first,Handset popularity and competition,1,0,1,1,0,0,0,-1,1
+3060,Sci/Tech,Sci/Tech,World,two_first,Mobile messaging habits,1,0,1,1,0,0,0,-1,1
+3103,Sci/Tech,Sci/Tech,,single_same,Handheld device review,0,1,-1,-1,0,0,0,1,-1
+3110,Sci/Tech,Business,Sci/Tech,two_second,Software vendor accountability,2,1,1,-1,-2,0,0,-1,1
+3130,Business,Business,,single_same,Shareholder valuation,1,0,1,1,0,0,0,1,-1
+3137,Sci/Tech,World,Business,two_neither,Tourism policy and preservation,1,2,-1,1,2,1,0,0,-1
+3174,World,World,,single_same,Climate treaty politics,1,3,-2,-2,0,-2,0,-1,3
+3180,Sci/Tech,World,,single_different,Climate treaty ratification,2,3,-1,1,2,1,0,0,-1
+3188,Business,Business,,single_same,Equipment business acquisition,0,2,-2,-2,0,0,0,-2,2
+3225,Sci/Tech,Business,,single_different,Possible industry acquisitions ruled out,4,3,1,-1,-2,0,0,-1,1
+3269,Business,Business,World,two_first,Energy pipeline trade routes,1,0,1,1,0,-1,0,1,0
+3270,Business,Business,,single_same,Corporate acquisition with unrelated description,0,4,-4,-4,0,0,0,-4,4
+3307,Business,Business,,single_same,Radio industry competition for talent,2,1,1,1,0,0,0,1,-1
+3356,Sci/Tech,Business,,single_different,Computer maker profit report,3,0,3,-3,-6,0,0,-3,3
+3388,World,World,,single_same,International response to nuclear policy,1,2,-1,-1,0,-1,0,-1,2
+3400,World,World,,single_same,Peace prize predictions,1,0,1,1,0,1,0,0,-1
+3404,Sci/Tech,Business,Sci/Tech,two_second,Processor sales and quarterly profit,4,5,-1,1,2,0,0,1,-1
+3409,Business,Business,Sports,two_first,Corporate demand for stadium boxes,2,1,1,1,0,0,2,1,-3
+3418,Business,Business,,single_same,Drug company stock valuation,1,0,1,1,0,0,0,1,-1
+3442,Sports,Sports,,single_same,Football anti-doping policy,1,0,1,1,0,-1,1,0,0
+3449,Sci/Tech,World,Sci/Tech,two_second,Legislative penalties for spyware fraud,2,0,2,0,-2,0,0,-2,2
+3453,World,Business,,single_different,Equity market reaction to jobs data,2,1,1,-1,-2,1,0,-1,0
+3467,Sci/Tech,Sci/Tech,World,two_first,Security coordination software at debate,4,2,2,2,0,-2,0,0,2
+3556,Business,Business,World,two_first,Real estate development and urban planning,0,3,-3,-3,0,1,0,-3,2
+3581,World,Business,,single_different,Oil market price,1,0,1,-1,-2,1,0,-1,0
+3619,World,World,,single_same,Political implications of fraud trial,0,1,-1,-1,0,-1,1,0,0
+3643,Sci/Tech,World,,single_different,International climate treaty,2,2,0,1,1,1,0,-1,0
+3714,Sci/Tech,Sci/Tech,Business,two_first,Semiconductor process rollout and production,0,6,-6,-6,0,0,0,6,-6
+3826,Business,Business,,single_same,Quarterly loss and revenue,1,5,-4,-4,0,0,0,-4,4
+3856,World,Business,,single_different,Monthly retail sales,1,2,-1,0,1,-1,0,0,1
+3895,Sci/Tech,World,Sci/Tech,two_second,Historical representation in video games,0,1,-1,1,2,1,0,0,-1
+3934,Business,Business,,single_same,Insurance bidding misconduct,2,0,2,2,0,0,0,2,-2
+3965,Sports,Sports,,single_same,Golf tournament victory,0,2,-2,-2,0,0,-2,2,0
+3981,World,World,,single_same,Public mental health resources,5,2,3,3,0,3,0,-2,-1
+3998,Sci/Tech,World,Sci/Tech,two_second,International debate on cloning restrictions,1,1,0,0,0,0,0,0,0
+4007,World,World,,single_same,International policing cooperation,2,0,2,2,0,2,0,0,-2
+4036,Business,Sports,Business,two_second,Angling association relocation,3,2,1,0,-1,0,0,1,-1
+4052,Business,Business,World,two_first,Government contract excess profits,1,0,1,1,0,0,0,1,-1
+4057,Sci/Tech,World,Sci/Tech,two_second,Challenge to voting machines,2,2,0,0,0,0,0,0,0
+4079,Business,Business,,single_same,Capital spending for plant expansion,5,1,4,4,0,0,0,4,-4
+4166,Business,Business,,single_same,Takeover of gold miner,1,0,1,1,0,-1,0,1,0
+4225,Sci/Tech,Sci/Tech,,single_same,Household robotics forecast,2,0,2,2,0,0,0,-2,2
+4227,World,World,,single_same,Campaign outreach to absentee voters,5,1,4,4,0,4,0,0,-4
+4270,Sci/Tech,Business,Sci/Tech,two_second,Security vendor acquisition,1,0,1,-1,-2,0,0,-1,1
+4325,World,World,Sci/Tech,two_first,Diplomatic push for technology collaboration,1,7,-6,-6,0,-6,0,3,3
+4375,World,World,,single_same,Election pledge on retirement age,3,2,1,1,0,1,0,-1,0
+4515,Sci/Tech,Sci/Tech,Business,two_first,Integrated products and vendor agreement,1,2,-1,-1,0,0,0,1,-1
+4550,Sci/Tech,Business,,single_different,Contractor earnings report,0,1,-1,1,2,0,0,1,-1
+4551,Sci/Tech,Business,,single_different,Telecom merger clearance,2,2,0,0,0,0,0,0,0
+4563,World,World,,single_same,Political controversy over campaign appearance,1,2,-1,-1,0,-1,0,0,1
+4568,Business,Business,,single_same,Wealth ranking of steel entrepreneur,1,0,1,1,0,-1,0,1,0
+4594,Sci/Tech,Sci/Tech,,single_same,Space probe encounter,1,0,1,1,0,0,0,-1,1
+4625,Sports,Sports,World,two_first,Coach profile with literary anecdote,1,2,-1,-1,0,0,-1,0,1
+4677,World,World,Sci/Tech,two_first,Antiquities concerns on internet marketplace,1,2,-1,-1,0,-1,0,0,1
+4708,World,World,,single_same,International climate pact ratification,2,2,0,0,0,0,0,-1,1
+4720,World,Sci/Tech,,single_different,Vehicle safety study,1,0,1,-2,-3,1,0,1,-2
+4734,World,Sports,,single_different,Cricket lead,3,0,3,-3,-6,3,-3,0,0
+4805,Sports,Sports,,single_same,National football coach appointment,1,0,1,1,0,-1,1,0,0
+4847,Sci/Tech,Business,Sci/Tech,two_second,Retail demand for a video game,3,1,2,-2,-4,0,0,-2,2
+4986,Business,Business,,single_same,Hostile takeover price,1,2,-1,-1,0,0,0,-1,1
+4995,Sports,Sports,,single_same,Cricket discipline and result,0,1,-1,-1,0,1,-1,0,0
+5019,Business,Business,,single_same,Airline market expansion,2,0,2,2,0,0,-2,2,0
+5060,Sci/Tech,Business,Sci/Tech,two_second,Web browser adoption and market share,2,0,2,-2,-4,0,0,-2,2
+5101,Sci/Tech,Business,Sci/Tech,two_second,Handset shipment forecast,1,0,1,-1,-2,0,0,-1,1
+5105,Business,Sci/Tech,World,two_neither,Drug risk evidence and oversight,2,1,1,-1,-2,0,0,1,-1
+5122,World,World,,single_same,Civil liberties in Canada,4,0,4,4,0,4,0,0,-4
+5139,Sci/Tech,Sci/Tech,World,two_first,Criminal sentencing for electronic spam,3,0,3,3,0,0,0,-3,3
+5233,Sci/Tech,Business,Sci/Tech,two_second,Television pricing and margins,4,1,3,-3,-6,0,0,-3,3
+5244,Business,Business,World,two_first,Government stimulus plan,2,4,-2,-2,0,2,0,-2,0
+5264,Sci/Tech,Business,Sci/Tech,two_second,Executive departure and Linux strategy,2,0,2,-2,-4,0,0,-2,2
+5265,Sci/Tech,Business,,single_different,Travel industry consolidation,1,1,0,0,0,0,0,0,0
+5293,Sci/Tech,Business,Sci/Tech,two_second,Display demand and profitability,2,0,2,-2,-4,0,0,-2,2
+5297,Sci/Tech,Business,Sci/Tech,two_second,Retail chain enters online music market,2,2,0,0,0,0,0,0,0
+5305,Sci/Tech,Business,,single_different,Antitrust case settlements,1,3,-2,2,4,0,0,2,-2
+5353,Business,Business,,single_same,Economic expectations survey,0,1,-1,-1,0,1,0,-1,0
+5392,Business,Business,,single_same,Network vendor earnings,4,3,1,1,0,0,0,1,-1
+5394,Sci/Tech,World,Sci/Tech,two_second,Legal dispute over evolution teaching,3,0,3,-1,-4,-1,0,-2,3
+5402,Sci/Tech,Sci/Tech,World,two_first,Multinational fusion reactor site,2,0,2,2,0,0,0,-2,2
+5409,Sci/Tech,Sci/Tech,Business,two_first,Broadband speed expansion,0,1,-1,-1,0,0,0,1,-1
+5410,Sci/Tech,Business,,single_different,Revised profit after tax adjustment,0,1,-1,1,2,0,0,1,-1
+5442,Sci/Tech,World,Sci/Tech,two_second,Application of anti-spam law,5,0,5,-2,-7,-2,0,-3,5
+5456,Sports,World,Sports,two_second,Criminal charges involving athletes,1,0,1,-1,-2,-1,1,0,0
+5463,World,World,,single_same,Human rights commission report,2,0,2,2,0,2,0,-1,-1
+5559,Business,Business,,single_same,Chief executive succession,2,4,-2,-2,0,0,0,-2,2
+5567,Sci/Tech,World,Sci/Tech,two_second,Curriculum dispute over evolution,4,2,2,0,-2,0,1,-3,2
+5592,Business,Business,,single_same,Economic growth slowdown,1,2,-1,-1,0,1,0,-1,0
+5617,World,World,,single_same,Political party leadership contest,0,5,-5,-5,0,-5,6,-1,0
+5620,Sci/Tech,Sci/Tech,,single_same,Uses of mobile video,3,0,3,3,0,-2,0,-1,3
+5625,Sci/Tech,World,Sci/Tech,two_second,Copyright bill and online file sharing,1,0,1,0,-1,0,0,-1,1
+5642,World,World,,single_same,Cargo ship accident,2,0,2,2,0,2,0,-1,-1
+5667,Sci/Tech,World,Sci/Tech,two_second,Police action on software piracy,1,0,1,-1,-2,-1,0,0,1
+5683,Sci/Tech,World,Business,two_neither,Court review of mandated network access,2,0,2,0,-2,0,0,-2,2
+5767,Sci/Tech,Business,Sci/Tech,two_second,Smartphone market projection,2,0,2,-2,-4,0,0,-2,2
+5779,Sci/Tech,Sci/Tech,World,two_first,Blogging and media response,4,0,4,4,0,-1,0,-3,4
+5944,Sci/Tech,Business,Sci/Tech,two_second,Internet TV contract and deployment,3,3,0,0,0,0,0,0,0
+5945,World,World,,single_same,International military policy,2,1,1,1,0,1,0,0,-1
+5956,World,Business,World,two_second,Multinational trade talks,6,2,4,-4,-8,4,0,-4,0
+6004,Sports,Business,Sports,two_second,Potential racing team acquisition,5,4,1,-1,-2,0,1,-1,0
+6017,Sci/Tech,Sci/Tech,,single_same,Academic search tool,1,0,1,1,0,0,0,-1,1
+6031,Sci/Tech,Business,,single_different,Retail store expansion,2,5,-3,3,6,0,0,3,-3
+6054,Business,World,Sci/Tech,two_neither,Regulatory suppression of drug risk evidence,1,1,0,0,0,0,0,0,0
+6058,World,Business,World,two_second,Securities trading during conflict,2,4,-2,2,4,-2,0,2,0
+6067,Business,Business,World,two_first,Trade ruling on geographical indications,0,3,-3,-3,0,4,0,-3,-1
+6093,World,Sports,World,two_second,Football association apology,0,1,-1,1,2,-1,1,0,0
+6099,World,World,,single_same,Russian political system,2,0,2,2,0,2,0,-2,0
+6133,World,World,,single_same,Museum reopening,1,0,1,1,0,1,-1,-1,1
+6137,Business,World,Business,two_second,Legislative tax moratorium,0,5,-5,0,5,0,0,-5,5
+6145,World,World,,single_same,Longevity obituary,1,4,-3,-3,0,-3,0,0,3
+6177,World,World,,single_same,Residential explosion investigation,0,1,-1,-1,0,-1,0,0,1
+6198,Sports,Sports,World,two_first,Football racism criticism,1,0,1,1,0,-1,1,0,0
+6202,World,World,Business,two_first,Cultural recovery and production costs,3,3,0,0,0,0,0,-1,1
+6204,World,World,,single_same,Aircraft accident and casualties,1,0,1,1,0,1,0,-1,0
+6219,Sci/Tech,Business,,single_different,Management career lessons,1,3,-2,2,4,0,0,2,-2
+6222,Business,Business,,single_same,Biotechnology leadership appointment,2,0,2,2,0,0,0,2,-2
+6238,World,World,,single_same,Industrial disaster death toll,1,0,1,1,0,1,0,-1,0
+6262,Sci/Tech,Business,,single_different,Founder share sales,2,1,1,-1,-2,0,0,-1,1
+6278,Sci/Tech,Business,,single_different,Board rejects acquisition terms,2,1,1,-1,-2,0,0,-1,1
+6293,Business,Business,World,two_first,Counterfeit retail trade,4,1,3,3,0,0,0,3,-3
+6299,Sci/Tech,World,Sci/Tech,two_second,Legislative budget for space research,3,0,3,0,-3,0,0,-3,3
+6345,Business,Business,World,two_first,Corporate antitrust proceedings,0,2,-2,-2,0,0,0,-2,2
+6357,Business,Business,,single_same,Financial settlement with regulator,2,0,2,2,0,0,0,2,-2
+6358,Sports,Sports,,single_same,Cricket tour threatened,0,1,-1,-1,0,1,-1,0,0
+6364,Business,Business,World,two_first,Public toll revenue shortfall,0,1,-1,-1,0,0,0,-1,1
+6429,World,World,,single_same,School murders,3,1,2,2,0,2,-2,0,0
+6464,Business,Business,World,two_first,Company faces asbestos litigation,1,0,1,1,0,0,0,1,-1
+6656,Sci/Tech,Sci/Tech,Business,two_first,File sharing and corporate litigation,0,1,-1,-1,0,0,0,1,-1
+6693,Business,Business,World,two_first,Device manufacturer regulatory warning,0,4,-4,-4,0,0,0,-4,4
+6707,Business,Business,,single_same,Stock watch and corporate deals,0,2,-2,-2,0,0,0,-2,2
+6763,Sci/Tech,Sci/Tech,,single_same,Archaeological medical evidence,0,1,-1,-1,0,1,0,0,-1
+6835,Sci/Tech,World,,single_different,Surveillance and civil rights,5,3,2,-2,-4,-2,0,0,2
+6849,Business,Business,,single_same,Senior management departures,3,2,1,1,0,0,0,1,-1
+6860,Business,Business,,single_same,Stock performance,0,1,-1,-1,0,0,0,-1,1
+6868,Business,Business,,single_same,Equity rating change,0,1,-1,-1,0,0,0,-1,1
+6910,Sci/Tech,World,Business,two_neither,Court review of sales regulation,4,2,2,-1,-3,-1,0,-1,2
+6931,Business,World,Sci/Tech,two_neither,Mandatory emissions policy proposal,0,5,-5,0,5,0,0,-5,5
+7046,Business,Business,,single_same,Merger negotiations,5,1,4,4,0,0,0,4,-4
+7080,Business,Business,World,two_first,Public construction contractor liabilities,1,3,-2,-2,0,0,0,-2,2
+7118,World,World,,single_same,Sudan policy response,3,0,3,3,0,3,0,-2,-1
+7173,Business,Business,,single_same,Telecom stake acquisition,2,0,2,2,0,0,0,2,-2
+7206,Sci/Tech,World,Sci/Tech,two_second,Space administrator career transition,1,0,1,0,-1,0,0,-1,1
+7207,Sci/Tech,Sci/Tech,Business,two_first,Console launch and market competition,2,0,2,2,0,0,0,-2,2
+7209,Business,World,Business,two_second,Telecom market regulation,0,6,-6,0,6,0,0,-6,6
+7210,Business,Business,Sci/Tech,two_first,PC division strategy and partnership,1,1,0,0,0,0,0,0,0
+7260,Sci/Tech,Sci/Tech,,single_same,Server software release,0,1,-1,-1,0,0,0,1,-1
+7268,Sci/Tech,Sci/Tech,Business,two_first,Commercial rocket launch schedule,2,5,-3,-3,0,0,0,3,-3
+7293,Sci/Tech,Business,Sci/Tech,two_second,Data executive hiring and advertising,3,1,2,-2,-4,0,0,-2,2
+7294,Business,Business,,single_same,Takeover agreement,2,1,1,1,0,0,0,1,-1
+7319,Sci/Tech,Business,Sci/Tech,two_second,Holiday demand for game system,3,1,2,-2,-4,0,0,-2,2
+7365,Sci/Tech,Sci/Tech,World,two_first,Video game awards and celebrities,2,1,1,1,0,0,-1,0,1
+7416,Sci/Tech,Sci/Tech,World,two_first,Climate forecast from scientists,1,1,0,0,0,0,0,0,0
+7437,Sci/Tech,Sci/Tech,,single_same,Food preservation research,0,1,-1,-1,0,0,0,1,-1
+7453,Sci/Tech,Business,Sci/Tech,two_second,Transfer of semiconductor design team,1,1,0,0,0,0,0,0,0
+7456,Sci/Tech,Business,Sci/Tech,two_second,Retail shortage of digital music players,2,3,-1,1,2,0,0,1,-1
+7478,Sci/Tech,Sci/Tech,Business,two_first,Mobile music feature and partnership,1,0,1,1,0,0,0,-1,1
+7481,Sci/Tech,World,Sci/Tech,two_second,Space agency leadership resignation,2,3,-1,-2,-1,-2,0,3,-1
+7542,Sci/Tech,Sci/Tech,Business,two_first,Inflight television service,0,5,-5,-5,0,0,0,5,-5

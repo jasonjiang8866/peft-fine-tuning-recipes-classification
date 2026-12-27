@@ -9,7 +9,9 @@ gaps both include zero when resampling examples and seed pairs together.
 
 The [32 examples missed on every seed](stability/Qwen-200step-always-wrong.csv)
 are identified by official AG News test row ID. The columns give per-arm counts
-of each predicted class and the predictions in seed order. There is no article text.
+of each predicted class and the predictions in seed order. The CSV omits article text.
+The [follow-up review](AG_NEWS_AUDIT.md) examines conflicting labels, topic
+boundaries and possible model errors, and bounds their effect on the accuracy gap.
 These results describe a previously reused test subset. They did not inform
 hyperparameter selection or change the original validation criteria.
 
