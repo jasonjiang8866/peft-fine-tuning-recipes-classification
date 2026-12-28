@@ -144,6 +144,11 @@ def evaluate(model, rows, micro, device):
 
 def profile(args, config=P):
     phase, rate = args.phase, args.matrix_lr
+    if phase.startswith("scale-"):
+        from cross_scale import training_profile
+        return training_profile(args, config)
+    if getattr(args, "scale_slot", None) is not None:
+        raise ValueError("A cross-scale slot requires a cross-scale phase")
     if phase in speedrun.PHASES:
         if config != speedrun.CONFIG or args.layout not in speedrun.LAYOUTS or rate is not None:
             raise ValueError("Speedrun requires dense115m, a layout and the frozen rates")
@@ -216,7 +221,7 @@ def run(args):
     diagnostic = getattr(args, "profile_next", False)
     if diagnostic and args.phase not in ("speed-smoke", "speed-cpu"):
         raise ValueError("Profiling is restricted to unscored Speedrun checks")
-    cpu = args.phase in ("cpu-check", "speed-cpu")
+    cpu = args.phase in ("cpu-check", "speed-cpu", "scale-cpu")
     device = "cpu" if cpu else "cuda"
     gpu = None if cpu else gpu_info()
     sync = (lambda: None) if cpu else torch.cuda.synchronize
@@ -245,6 +250,10 @@ def run(args):
         raise ValueError("Incompatible batch size or insufficient unique training documents")
     selected = np.random.default_rng(args.seed).permutation(len(train))[:documents].astype("<i8")
     order = selected[:steps * batch]
+    if args.phase.startswith("scale-"):
+        from cross_scale import check_inputs
+        check_inputs(args.phase.removeprefix("scale-"), args.scale_slot, sha(manifest_path),
+                     hashlib.sha256(order).hexdigest(), gpu)
     model = load_model(args.cache, args.seed, config)
     if race and (model.config.dropout or any(not b.self_attn.is_causal for b in model.model.layers)):
         raise ValueError("Trimming requires dropout-free causal attention")
@@ -307,6 +316,8 @@ def run(args):
         code_files.append("configs/dense115m.json")
     if race:
         code_files.extend(["speedrun.py", "configs/speedrun.json"])
+    if args.phase.startswith("scale-"):
+        code_files.extend(["cross_scale.py", "configs/cross_scale.json"])
     code_hashes = {name: sha(HERE / name) for name in code_files}
     meta = dict(phase=args.phase, arm=args.arm, matrix_lr=rate, seed=args.seed, updates=steps, eval_every=every,
                 batch=batch, microbatch=micro, sequence_length=train.shape[1], data_kind=manifest["kind"],
@@ -320,6 +331,8 @@ def run(args):
                 parameters=audit, optimizer_settings=opt_settings, eval_sha256=sha(args.output / "eval.jsonl"))
     if race:
         meta.update(layout=args.layout, input_positions=positions)
+    if args.phase.startswith("scale-"):
+        meta.update(scale_slot=args.scale_slot, input_positions=positions)
     if events:
         meta["smoke_ms"] = dict(samples=len(events),
                                 input_forward_backward=sum(a.elapsed_time(b) for a, b, _ in events) / len(events),
@@ -344,7 +357,9 @@ if __name__ == "__main__":
     parser.add_argument("--arm", choices=("adamw", "muon"), required=True)
     parser.add_argument("--protocol", choices=STUDIES, default="study")
     parser.add_argument("--phase", choices=("cpu-check", "smoke", "screen", "reference", "confirm",
+                                           "scale-cpu", "scale-pilot", "scale-confirm",
                                            *speedrun.PHASES), required=True)
+    parser.add_argument("--scale-slot", type=int)
     parser.add_argument("--layout", choices=speedrun.LAYOUTS)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--matrix-lr", type=float)
