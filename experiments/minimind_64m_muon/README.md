@@ -10,6 +10,8 @@ It changes depth from 8 to 15, repeats the LR selection, and uses an independent
 
 [MiniMind Speedrun](SPEEDRUN.md) tests length grouping with both optimizers against the frozen 115M target.
 
+[Same-device 64M and 115M validation](CROSS_SCALE.md) freezes four new seeds, both optimizers and a shared CE target. The CPU check and short pilot are unscored.
+
 ## Reproduce
 
 Run these commands from this directory using Python 3.12. Install PyTorch 2.9.0 from the matching official wheel index. The repository's RunPod image already has the CUDA 12.8 build.
