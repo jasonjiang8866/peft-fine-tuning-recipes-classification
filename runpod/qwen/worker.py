@@ -10,7 +10,7 @@ import sys
 import threading
 
 from weight_archive import SnapshotFrames, declared_weights
-from profiles import DUAL, SCREEN_RATES, SWEEP, profile, select_rate, stages_for, sweep_profile
+from profiles import SCREEN_RATES, SWEEP, WEIGHT_SCOPES, profile, select_rate, stages_for, sweep_profile
 
 root = Path("/workspace/qwen-results")
 state = ("dependencies", "running")
@@ -59,8 +59,9 @@ def collect(stage, status):
                                 "sha256": hashlib.sha256(content.encode()).hexdigest()}
     result = dict(status=status, stage=stage, commit=os.environ["MUON_SOURCE_COMMIT"],
                   pod=os.environ["RUNPOD_POD_ID"], files=files)
-    if os.environ.get("QWEN_SCOPE") == DUAL:
-        frame = weight_frames.next_frame(root / "performance", declared_weights(files), status == "passed")
+    scope = os.environ.get("QWEN_SCOPE")
+    if scope in WEIGHT_SCOPES:
+        frame = weight_frames.next_frame(root / "performance", declared_weights(files, scope), status == "passed")
         if frame is not None:
             result["weight_frame"] = frame
     return json.dumps(result).encode()

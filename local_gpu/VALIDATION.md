@@ -1,4 +1,22 @@
-# Local launcher validation — 2026-10-23
+# Local launcher validation
+
+## Worker integration evidence — 2026-12-31
+
+At `ddade9c`, a mock suite could report a successful run even when one worker
+explicitly recorded disabled mixed precision, no bf16 autocast and zero int8
+layers. The launcher returned zero in all four cases tested separately across
+AdamW and Muon, before and after checkpoint recovery.
+
+The regression now requires each case to fail, identify the offending worker
+and leave `gpu_validation_passed` false. Additional tests exercise missing
+fields, invalid types, swapped optimizers, incomplete LoRA or classifier checks,
+inconsistent layer counts, CUDA device changes and impossible memory peaks.
+
+All 18 local launcher tests passed against the `b6000d5` baseline with
+`python3 -S -m unittest discover -s tests -p test_local_gpu.py`. These checks use
+synthetic worker reports. Real RTX 5090 compatibility and performance remain
+unverified.
+
 
 ## Result integrity follow-up — 2026-10-26
 

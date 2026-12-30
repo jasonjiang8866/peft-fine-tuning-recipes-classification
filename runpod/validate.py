@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from runpod.qwen.host_speed import PROBE_STEP, smoke_speed, work_window
-from runpod.qwen.profiles import DUAL, PROBED_SCOPES, QWEN_TEXT_MODELS, TWO_B_SEEDS
+from runpod.qwen.profiles import DUAL_SCOPES, PROBED_SCOPES, QWEN_TEXT_MODELS, TWO_B_SEEDS
 from runpod.qwen.step_budget import first_crossing, step_budget_result
 
 
@@ -68,6 +68,8 @@ def read_config(path):
         if (type(target) is not int or target < 1 or c["checkpoint_step"] or c["skip_steps"]
                 or "step_budget_seconds" in c or not c.get("save_predictions")):
             raise ValueError("Snapshot timing requires an uninterrupted run with prediction evidence")
+    if c.get("verify_transfer") and ("snapshot_seconds" not in c or c.get("eval_splits") != ["validation"]):
+        raise ValueError("Transfer smoke requires validation snapshots")
     effective = c["batch_size"] * c["gradient_accumulation_steps"]
     if c["train_samples"] < effective or c["train_samples"] % effective:
         raise ValueError("train_samples must be a multiple of effective batch size")
@@ -425,6 +427,8 @@ def worker(c, output, mode, seed, resume=None):
         from runpod.qwen.snapshots import restore_trainables
         crossing, elapsed = first_crossing(run.callback.times, snapshot_seconds)
         timed = {"step": crossing, "elapsed_seconds": elapsed}
+        if c.get("verify_transfer") and crossing in (None, final):
+            raise ValueError("Transfer smoke requires a snapshot before the final step")
         if crossing is not None:
             if crossing == final:
                 scores, rows_at_time = evaluations, predictions
@@ -433,6 +437,12 @@ def worker(c, output, mode, seed, resume=None):
                 scores, rows_at_time = evaluate(["validation"])
             timed["validation"] = scores["validation"]
             write_json(output / "timed-predictions.json", rows_at_time["validation"])
+            if c.get("verify_transfer"):
+                from runpod.qwen.snapshots import check_reloads
+                reference = {final: predictions["validation"], crossing: rows_at_time["validation"]}
+                replay = check_reloads(model, output, snapshots, reference,
+                                       lambda: evaluate(["validation"])[1]["validation"])
+                write_json(output / "reload-predictions.json", replay)
     report = {
         "status": "passed", "mode": mode, "seed": seed, "config": c,
         "environment": environment, "global_steps": trainer.state.global_step,
@@ -452,7 +462,7 @@ def worker(c, output, mode, seed, resume=None):
         "train_wall_seconds": train_seconds, **evaluations,
         "peak_cuda": {"load_allocated_mib": load_peak, "train": train_peak,
                       "eval_allocated_mib": torch.cuda.max_memory_allocated() / 2**20},
-        "performance_eligible": not smoke and not resume}
+        "performance_eligible": not smoke and not resume and not c.get("verify_transfer", False)}
     if snapshot_seconds:
         report["timed_snapshot"] = timed
         report["snapshot_sha256"] = snapshots
@@ -595,7 +605,7 @@ def suite(config, output):
                        for r in records}
             scope = os.environ["QWEN_SCOPE"]
             window = work_window(medians, len(TWO_B_SEEDS[scope]), time.time(), float(os.environ["QWEN_WORK_DEADLINE"]),
-                                 second_evaluation=scope == DUAL)
+                                 second_evaluation=scope in DUAL_SCOPES)
             write_json(output / "work-window.json", window)
             if not window["passed"]:
                 raise RuntimeError("Insufficient work time for eight matched arms after smoke")

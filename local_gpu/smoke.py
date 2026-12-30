@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,36 @@ def validate_evidence(suite, recipe):
     def same_path(value, expected):
         return isinstance(value, str) and Path(value).is_absolute() and Path(value).resolve() == expected.resolve()
 
+    def cuda_identity(environment, path):
+        # The live nvidia-smi snapshot changes during training. Compare only
+        # the stable device properties captured by validate.preflight().
+        require(isinstance(environment, dict), path, "missing CUDA environment")
+        gpu, runtime = environment.get("gpu"), environment.get("cuda_runtime")
+        capability, memory = environment.get("capability"), environment.get("gpu_memory_gib")
+        require(isinstance(gpu, str) and gpu.strip() and gpu.strip().lower() != "cpu" and
+                isinstance(runtime, str) and re.fullmatch(r"[1-9][0-9]*[.][0-9]+", runtime) and
+                isinstance(capability, list) and len(capability) == 2 and
+                all(type(x) is int and x >= 0 for x in capability) and capability[0] >= 8 and
+                number(memory) and memory > 0, path, "invalid CUDA device or runtime")
+        return gpu, runtime, capability, memory
+
+    def check_integration(integration, mode, path):
+        expected_optimizer = "OptimizerPair" if mode == "muon" else "AdamW"
+        require(isinstance(integration, dict) and integration.get("accelerator") == "Accelerator" and
+                integration.get("optimizer_wrapper") == "AcceleratedOptimizer" and
+                integration.get("optimizer_implementation") == expected_optimizer,
+                path, "missing or inconsistent Trainer/Accelerate optimizer evidence")
+        require(integration.get("mixed_precision") == "bf16" and
+                integration.get("bf16_autocast_observed") is True,
+                path, "missing bf16 autocast evidence")
+        layers = integration.get("int8_linear_layers")
+        require(type(layers) is int and layers > 0, path, "missing int8 layer evidence")
+        for field in ("gradient_checks", "parameter_updates"):
+            groups = integration.get(field)
+            require(isinstance(groups, dict) and all(groups.get(k) is True for k in ("lora", "head")),
+                    path, f"missing successful LoRA/head {field}")
+        return layers
+
     config_path = suite / "resolved-config.json"
     resolved = read(config_path)
     # prepare_data resolves revisions and regenerates data metadata for this run.
@@ -107,6 +138,10 @@ def validate_evidence(suite, recipe):
         require(key in expected and key not in seen, summary_path, f"unexpected/duplicate run {key}")
         seen.add(key)
     require(seen == expected, summary_path, f"missing runs: {sorted(expected - seen)}")
+    environment_path = suite / "environment.json"
+    device = cuda_identity(read(environment_path), environment_path)
+    capacity_mib = device[3] * 1024
+    expected_layers = None
     for row in records:
         mode, seed = row["mode"], row["seed"]
         original = suite / f"{mode}-{seed}"
@@ -114,7 +149,8 @@ def validate_evidence(suite, recipe):
         require(same_path(row.get("path"), original) and row.get("performance_eligible") is False,
                 summary_path, f"invalid smoke path/eligibility for {mode}-{seed}")
         state_path = checkpoint / "trainer_state.json"
-        require(read(state_path).get("global_step") == recipe["checkpoint_step"],
+        step = read(state_path).get("global_step")
+        require(type(step) is int and step == recipe["checkpoint_step"],
                 state_path, "wrong checkpoint step")
         for name in ("optimizer.pt", "scheduler.pt"):
             nonempty(checkpoint / name)
@@ -125,11 +161,18 @@ def validate_evidence(suite, recipe):
             require(report.get("status") == "passed" and report.get("mode") == mode and
                     type(report.get("seed")) is int and report["seed"] == seed and
                     report.get("config") == resolved and
-                    report.get("global_steps") == recipe["max_steps"] and
+                    type(report.get("global_steps")) is int and report["global_steps"] == recipe["max_steps"] and
+                    type(report.get("start_step")) is int and
                     report.get("start_step") == (recipe["checkpoint_step"] if resumed else 0) and
                     "resumed_from" in report and
                     (same_path(report["resumed_from"], checkpoint) if resumed else report["resumed_from"] is None) and
                     report.get("performance_eligible") is False, path, "run identity/config/steps/resume mismatch")
+            require(cuda_identity(report.get("environment"), path) == device,
+                    path, "worker CUDA environment differs from preflight")
+            layers = check_integration(report.get("integration"), mode, path)
+            if expected_layers is None:
+                expected_layers = layers
+            require(layers == expected_layers, path, "inconsistent int8 layer count across workers")
             try:
                 # The shared suite summarizes the first requested split.
                 primary = report[splits[0]]
@@ -143,6 +186,8 @@ def validate_evidence(suite, recipe):
             except (KeyError, TypeError) as error:
                 raise ValueError(f"Incomplete GPU evidence: {path}: missing metrics") from error
             require(all(number(v) for v in values), path, "nonfinite/invalid metrics")
+            require(0 < metrics["train_peak_mib"] <= capacity_mib,
+                    path, "invalid allocated training memory")
             if not resumed:
                 require(all(number(row.get(k)) and row[k] == v for k, v in metrics.items()),
                         summary_path, f"metrics differ from {path}")

@@ -1,0 +1,16 @@
+{
+  "graph-115m": {
+    "kind": "official", "batch": 16, "micro": 4, "width": 512,
+    "warmup": 4, "samples": 16, "targets": 72213,
+    "order_sha256": "3050a934f1137e3c9ed90fb1324d9d96ca3c4b0387f151c6ef47318bab78d15b",
+    "manifest_sha256": "5edc8c0a4a356f6514fef9f815b91918fbae8840acb0358e61e351a41b172725",
+    "loss_atol": 0.0001, "grad_rtol": 0.01, "eval_atol": 0.05
+  },
+  "cpu-graph-115m": {
+    "kind": "fixture", "batch": 4, "micro": 2, "width": 32,
+    "warmup": 1, "samples": 2, "targets": 299,
+    "order_sha256": "2380969777be7d6bf549843c42f91710ad75975e2acdac5d3a69786fa5698f4b",
+    "manifest_sha256": "c4d5c0372a5e84239af5e0e11d71f2fbc172520540504802523d7e6cd4b4a3dd",
+    "loss_atol": 0.000001, "grad_rtol": 0.000001, "eval_atol": 0.00001
+  }
+}

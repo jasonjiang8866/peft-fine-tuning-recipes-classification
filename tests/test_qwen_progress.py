@@ -6,17 +6,110 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from runpod import validate
 from runpod.validate import ROOT, write_json
 
 with patch.object(sys, "path", [str(ROOT / "runpod/qwen"), *sys.path]):
     from runpod.qwen import controller, worker
-    from profiles import EQUAL_TIME, MATCHED_FIXED, SCREEN_RATES, profile, select_rate, sweep_profile
+    from profiles import (DUAL, DUAL_REPLICATION, EQUAL_TIME, MATCHED_FIXED, SCREEN_RATES,
+                          profile, select_rate, stages_for, sweep_profile)
+
+
+class CleanupTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.enterContext(patch.object(controller, "OUT", self.folder))
+        self.enterContext(patch.object(controller.time, "sleep"))
+        sha = "a" * 40
+        self.enterContext(patch.dict(os.environ, GITHUB_SHA=sha))
+        self.row = dict(id="pod1", name=controller.OWNER, image=controller.IMAGE, mounts=[],
+                        env=dict(BENCH_OWNER=controller.REPOSITORY, BENCH_RUN=controller.OWNER,
+                                 MUON_SOURCE_COMMIT=sha))
+        self.state = dict(owner=controller.OWNER, image=controller.IMAGE, sha=sha,
+                          pod_id="pod1", rate=1., started=1.)
+        controller.save("allocation.json", self.state)
+        self.receipt = self.folder / "cleanup.json"
+        self.api = Mock()
+
+    def test_cleanup_requires_explicit_empty_mounts_and_current_identity(self):
+        row = self.row.copy()
+        del row["mounts"]
+        cases = [{}, {"mounts": None}, {"mounts": False}, {"mounts": 0}, {"mounts": ""},
+                 {"mounts": ["data"]}, {"mounts": {"network": []}},
+                 {"mounts": [], "name": "other"}, {"mounts": {}, "env": {}},
+                 {"mounts": [], "id": "different"}, {"mounts": [], "image": "different"},
+                 {"mounts": [], "env": dict(row["env"], MUON_SOURCE_COMMIT="b" * 40)}]
+        inventories = [[{**row, **fields}] for fields in cases]
+        inventories += [[self.row, dict(self.row, name="other")], [self.row, dict(self.row, id="other")],
+                        [{}], [{"id": "pod1"}], [{"name": controller.OWNER}]]
+        for inventory in inventories:
+            with self.subTest(inventory=inventory):
+                api = Mock()
+                api.listing.return_value = inventory
+                with self.assertRaises(RuntimeError):
+                    controller.cleanup(api)
+                api.call.assert_not_called()
+                self.assertFalse(self.receipt.exists())
+
+    def test_transient_empty_reads_and_reappearance_do_not_end_cleanup(self):
+        self.api.listing.side_effect = [[], [self.row], [], [self.row], [], RuntimeError("partial"), [], []]
+        controller.cleanup(self.api)
+        self.api.call.assert_called_once_with("/pods/pod1", "DELETE")
+        self.assertEqual(self.api.listing.call_count, 8)
+        receipt = json.loads(self.receipt.read_text())
+        self.assertTrue(receipt["absent"] and receipt["delete_requested"])
+        self.assertEqual((receipt["pod_id"], receipt["successive_absent_reads"]), ("pod1", 2))
+
+    def test_already_absent_known_pod(self):
+        self.api.listing.return_value = []
+        controller.cleanup(self.api)
+        self.assertEqual(self.api.listing.call_count, 2)
+        self.api.call.assert_not_called()
+        self.assertFalse(json.loads(self.receipt.read_text())["delete_requested"])
+
+    def test_ambiguous_create_and_delete_persist_identity_before_request(self):
+        del self.state["pod_id"]
+        controller.save("allocation.json", self.state)
+        self.api.listing.side_effect = [[], [], [dict(self.row, mounts={})], [self.row], [], []]
+
+        def lost_delete(*args):
+            saved = json.loads((self.folder / "allocation.json").read_text())
+            self.assertEqual(saved["pod_id"], "pod1")
+            raise RuntimeError("response lost")
+
+        self.api.call.side_effect = lost_delete
+        controller.cleanup(self.api)
+        self.api.call.assert_called_once_with("/pods/pod1", "DELETE")
+        self.assertEqual(self.api.listing.call_count, 6)
+        self.assertEqual(json.loads(self.receipt.read_text())["pod_id"], "pod1")
+
+    def test_empty_inventory_cannot_resolve_unknown_create(self):
+        del self.state["pod_id"]
+        controller.save("allocation.json", self.state)
+        self.api.listing.return_value = []
+        with self.assertRaisesRegex(RuntimeError, "unverified"):
+            controller.cleanup(self.api)
+        self.api.call.assert_not_called()
+        self.assertFalse(self.receipt.exists())
+
+    def test_persistent_pod_or_stale_allocation_cannot_pass(self):
+        self.api.listing.return_value = [self.row]
+        with self.assertRaisesRegex(RuntimeError, "unverified"):
+            controller.cleanup(self.api)
+        self.api.call.assert_called_once_with("/pods/pod1", "DELETE")
+        for changes in (dict(owner="other"), dict(sha="b"*40), dict(image="other"), dict(pod_id="../bad")):
+            controller.save("allocation.json", {**self.state, **changes})
+            with self.assertRaisesRegex(RuntimeError, "identity"):
+                controller.cleanup(Mock())
+        self.assertFalse(self.receipt.exists())
 
 
 class QwenProgressTests(unittest.TestCase):
+
     def test_matched_smoke_probe_uses_steps_three_to_eight_and_saves_rejections(self):
         from runpod.qwen.host_speed import REFERENCE_MS
         with tempfile.TemporaryDirectory() as tmp:
@@ -42,6 +135,10 @@ class QwenProgressTests(unittest.TestCase):
         self.assertEqual(fits["estimated_work_seconds"], 3500)
         self.assertTrue(fits["passed"])
         self.assertFalse(work_window(REFERENCE_MS, 4, 101, 3600)["passed"])
+        # Eight extra validation passes for the snapshots need 720 more seconds.
+        dual = work_window(REFERENCE_MS, 4, 100, 4319, second_evaluation=True)
+        self.assertEqual(dual["estimated_work_seconds"], 4220)
+        self.assertFalse(dual["passed"])
         slower = dict(REFERENCE_MS, muon=REFERENCE_MS["muon"] * 1.4)
         self.assertFalse(work_window(slower, 4, 100, 3600)["passed"])
         for bad in ({}, dict(REFERENCE_MS, adamw=-1), dict(REFERENCE_MS, muon=float("nan"))):
@@ -185,12 +282,29 @@ class QwenProgressTests(unittest.TestCase):
         self.assertEqual(order(MATCHED_FIXED), order(EQUAL_TIME))
         self.assertEqual(order(EQUAL_TIME), [(s, m) for s in (51, 52, 53, 54)
                          for m in (("muon", "adamw") if s % 2 else ("adamw", "muon"))])
+        self.assertEqual(order(DUAL_REPLICATION), [(s, m) for s in range(59, 63)
+                         for m in (("muon", "adamw") if s % 2 else ("adamw", "muon"))])
+
+    def test_replication_changes_only_the_four_seeds(self):
+        original = profile("performance", DUAL)
+        self.assertEqual(original["seeds"], [55, 56, 57, 58])
+        self.assertEqual((original["snapshot_seconds"], original["max_steps"], original["skip_steps"]),
+                         (180, 200, 0))
+        self.assertEqual(profile("performance", DUAL_REPLICATION), dict(original, seeds=[59, 60, 61, 62]))
+        self.assertEqual(stages_for(DUAL_REPLICATION), ("smoke", "performance"))
+        self.assertIn(DUAL_REPLICATION, validate.DUAL_SCOPES)
+        self.assertIn(DUAL_REPLICATION, controller.PROBED_SCOPES)
+        self.assertIn(DUAL_REPLICATION, worker.WEIGHT_SCOPES)
+        workflow = (ROOT / ".github/workflows/qwen-gpu.yml").read_text()
+        self.assertIn(DUAL_REPLICATION, next(line for line in workflow.splitlines() if "options:" in line))
+        self.assertIn(f"inputs.scope == '{DUAL_REPLICATION}' && 85", workflow)
+        self.assertIn(f"inputs.scope == '{DUAL_REPLICATION}'", workflow.split("path: qwen-evidence/")[1])
 
     def test_matched_budget_scopes(self):
         timed = profile("performance", EQUAL_TIME)
         self.assertEqual(timed.pop("step_budget_seconds"), 180)
         self.assertEqual(profile("performance", MATCHED_FIXED), timed)
-        for scope in (MATCHED_FIXED, EQUAL_TIME):
+        for scope in (MATCHED_FIXED, EQUAL_TIME, DUAL, DUAL_REPLICATION):
             self.assertEqual(profile("smoke", scope), profile("smoke", "2b-all"))
             self.assertEqual(controller.allocation_minutes(3, .89, scope), 85)
             self.assertEqual(controller.allocation_minutes(3, 2, scope), 55)

@@ -12,10 +12,9 @@ from urllib.request import urlopen
 import numpy as np
 from tokenizers import Tokenizer
 
+from protocol import HERE, P, PROTOCOL_FILE
 
-HERE = Path(__file__).resolve().parent
-PROTOCOL_FILE = HERE / "configs" / "protocol.json"
-P = json.loads(PROTOCOL_FILE.read_text())
+
 SPLITS = ("train", "tune", "eval")
 OFFICIAL_SPLITS = json.loads((HERE / "configs/splits.json").read_text())
 

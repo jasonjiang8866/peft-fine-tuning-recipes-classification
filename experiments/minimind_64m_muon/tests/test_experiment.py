@@ -62,6 +62,24 @@ class ModelTests(unittest.TestCase):
         cls.cache = Path(os.environ["MINIMIND_TEST_CACHE"])
         cls.model = train.load_model(cls.cache, 42)
 
+    def test_extended_learning_rate_horizon_and_seeds(self):
+        from argparse import Namespace
+        from protocol import STUDIES
+        p = STUDIES["extended"]
+        self.assertEqual(self.train.lr_scale(800), 0)
+        self.assertGreater(self.train.lr_scale(800, p), .5)
+        self.assertEqual(self.train.lr_scale(1600, p), 0)
+        self.assertEqual(self.train.lr_scale(40, p), 1)
+        args = Namespace(phase="screen", arm="muon", matrix_lr=.04, seed=23)
+        self.assertEqual(self.train.profile(args, p), (.04, 400))
+        with self.assertRaisesRegex(ValueError, "preregistered"):
+            self.train.profile(args)
+        args.phase, args.seed = "confirm", 42
+        with self.assertRaisesRegex(ValueError, "confirmation seed"):
+            self.train.profile(args, p)
+        args.seed = 789
+        self.assertEqual(self.train.profile(args, p), (.04, 1600))
+
     def test_pinned_model_and_tied_weight_updated_once(self):
         model, torch = self.model, self.torch
         matrices, aux, audit = self.train.partition(model)
@@ -81,6 +99,27 @@ class ModelTests(unittest.TestCase):
         torch.testing.assert_close(shared, expected, rtol=0, atol=0)
         with torch.no_grad():
             shared.copy_(initial)
+
+    def test_dense115m_model_and_optimizer_coverage(self):
+        from protocol import STUDIES
+        config = STUDIES["dense115m"]
+        model = self.train.load_model(self.cache, 42, config)
+        self.assertEqual(len(model.model.layers), 15)
+        self.assertFalse(model.config.use_moe)
+        self.assertIs(model.model.embed_tokens.weight, model.lm_head.weight)
+        matrices, aux, audit = self.train.partition(model, config)
+        self.assertEqual(len(matrices), 105)
+        self.assertEqual(sum(t.numel() for t in matrices), 110_592_000)
+        self.assertEqual(sum(t.numel() for t in aux), 4_941_888)
+        self.assertEqual(sum(p["elements"] for p in audit), 115_533_888)
+        for arm, rate in (("adamw", .000125), ("muon", .01)):
+            opts = self.train.optimizers(arm, matrices, aux, rate)
+            parameter_ids = [id(t) for opt in opts for g in opt.param_groups for t in g["params"]]
+            self.assertCountEqual(parameter_ids, [id(t) for t in model.parameters()])
+            self.assertIsInstance(opts[-1], self.torch.optim.AdamW)
+            self.assertIsInstance(opts[0], self.torch.optim.Muon if arm == "muon" else self.torch.optim.AdamW)
+        with self.assertRaisesRegex(ValueError, "dense protocol"):
+            self.train.partition(model)  # An eight-layer claim must fail even for valid weights.
 
     def test_partial_batch_matches_summed_masked_cross_entropy(self):
         torch = self.torch

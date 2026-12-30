@@ -9,6 +9,38 @@ AVAILABLE = all(importlib.util.find_spec(m) for m in ("torch", "transformers", "
 
 @unittest.skipUnless(AVAILABLE, "optional Trainer integration dependencies not installed")
 class TrainerPairCPUTests(unittest.TestCase):
+    def test_two_real_safetensors_reload_after_transfer_on_a_fresh_model(self):
+        import sys
+        from unittest.mock import patch
+        import torch
+        from runpod.qwen.snapshots import save_trainables, check_reloads
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "runpod/qwen"), *sys.path]):
+            from weight_archive import SnapshotFrames, accept_frame, verify_downloads
+
+        with tempfile.TemporaryDirectory() as tmp, torch.no_grad():
+            source, target = Path(tmp) / "source", Path(tmp) / "download"
+            model = torch.nn.Linear(2, 2, bias=False)
+            fresh = torch.nn.Linear(2, 2, bias=False)
+            inputs = torch.eye(2)
+            for mode in ("adamw", "muon"):
+                arm = mode + "-42"
+                (source / arm).mkdir(parents=True)
+                digests, expected, reference, stored = {}, {}, {}, {}
+                for step, matrix in ((2, inputs), (12, inputs.flip(0))):
+                    model.weight.copy_(matrix)
+                    reference[step] = model(inputs).argmax(dim=1).tolist()
+                    name = f"{arm}/step-{step}.safetensors"
+                    digests[step] = expected[name] = save_trainables(model, source / name)
+                frames = SnapshotFrames()
+                for _ in expected:
+                    accept_frame(frames.next_frame(source, expected, True), expected, stored, target)
+                verify_downloads(target / arm, {Path(n).name: h for n, h in expected.items()})
+                replay = check_reloads(fresh, target / arm, digests, reference,
+                                       lambda: fresh(inputs).argmax(dim=1).tolist())
+                self.assertEqual(replay, {"2": [0, 1], "12": [1, 0]})
+                with self.assertRaisesRegex(ValueError, "predictions"):
+                    check_reloads(fresh, target / arm, digests, reference, lambda: [0, 1])
+
     def test_endpoint_weights_survive_later_updates(self):
         import torch
         from runpod.qwen.snapshots import restore_trainables, save_trainables

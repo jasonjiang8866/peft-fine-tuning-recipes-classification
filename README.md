@@ -2,6 +2,25 @@
 
 Fine-tune a quantized language model for text classification with LoRA. The default recipe uses Llama-3.2-1B-Instruct. The GPU benchmarks below compare AdamW and Muon on AG News using the public Qwen3.5 text backbones.
 
+## [Interactive research reports](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/)
+
+Explore the paired runs, the first Speedrun timeout and the completed repeat in the browser.
+The Chinese-language reports work offline after download.
+
+| Report | Main observation |
+| --- | --- |
+| [MiniMind-3 64M](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-64M-Muon-4090.html) | Muon saved 46.84% of training time to CE 4.26499 across four paired seeds. |
+| [MiniMind-3 115M](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-115M-4090.html) | Muon saved 40.54% to CE 4.31332 and 41.65% at the 64M target. |
+| [MiniMind 115M Speedrun and FA2 · W1](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-FA2-W1.html) | The first attempt timed out without a score. Inspect the 11 polling intervals, 42 missing files and 216 offline kernel configurations. |
+| [MiniMind 115M Speedrun · Run 02](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-Speedrun-115M-Run02.html) | Grouped Muon saved **47.89%** against fixed AdamW. Fixed Muon saved **48.89%** on the same RTX 4090. Both reached the target at step 520 on all four seeds. |
+| [MiniMind 115M Speedrun · Run 02 diagnosis](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-115M-Run02-Diagnosis.html) | Grouped Muon took 1.99% longer to target than fixed Muon. Compare paired training windows with a separate single-update trace. |
+| [MiniMind 115M Speedrun · GPU timeline](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/MiniMind-115M-Graph.html) | Grouping removed 46.52% of input positions over 20 steps. Muon event time fell just 0.27% on steps 5–20. Explore the trace and the unscored CUDA Graph protocol. |
+| [Qwen3.5-2B error stability](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/Qwen-Error-Stability.html) | On 121 of 1,024 test rows the direction of the correctness change reversed across seeds. |
+| [AG News review](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/AG-News-32.html) | Both arms missed 32 rows on every seed. Inspect predictions, review notes and source row IDs. |
+| [AG News label sensitivity](https://jasonjiang8866.github.io/peft-fine-tuning-recipes-classification/AG-News-Sensitivity.html) | Inspect 15 scoring scenarios. Excluding the 32 persistent errors moves the weighted F1 gap from +0.426 to +0.444 pp. Both intervals include zero. |
+
+[Offline HTML files](docs/) · [115M measurements](experiments/minimind_64m_muon/DENSE115M.md#115m-result)
+
 ## Qwen3.5-2B optimizer results
 
 **On fresh seeds 55–58, Muon led AdamW by 0.657 percentage points in validation weighted F1 at 180 seconds and by 1.492 points at 200 steps.** Each pair ran on an RTX 4090 with the same data and a frozen 8-bit backbone. The Muon arm used Muon at `0.002` for the LoRA matrices and AdamW at `0.0002` for the classifier. The baseline used AdamW at `0.0002` for both.
@@ -18,6 +37,12 @@ Fine-tune a quantized language model for text classification with LoRA. The defa
 For seeds 55–58, the 180-second mean advantage remained positive when dropping any one seed (+0.203 to +1.280 points). AdamW led at both endpoints on seed 57. Muon averaged 158.25 steps in the timed budget and AdamW averaged 171. The archived predictions reproduce both endpoints. The workflow failed during weight download after training and evaluation had finished. [Per-seed results, artifacts and replay](runpod/qwen/README.md#single-trajectory-budget-comparison-on-seeds-5558)
 
 At 200 steps the six-seed advantage stayed positive after dropping any one seed, and Muon took 6.81% longer per step. On seeds 51–54 at 180 seconds AdamW averaged 165 steps and Muon 153.25. Omitting seed 53 put AdamW ahead by 0.346 percentage points, so the equal-time result falls short of the same quality criterion. On the same four seeds at 200 steps, leaving one seed out gave a mean Muon advantage of +0.324 to +0.909 points. Mean step time was 910 ms for AdamW and 949 ms for Muon (+4.27%). The two budgets used separate RTX 4090 allocations. [Matched results and CPU reproduction](runpod/qwen/README.md#compare-both-training-budgets-on-seeds-5154)
+
+**Across all 17 fixed-step pairs (seeds 42–58), Muon gained 0.696 percentage points in validation weighted F1 and 0.426 points in test weighted F1.** It won 12/17 and 11/17 pairs respectively. Resampling both seed pairs and shared examples gave a 95% interval of −0.142 to +1.030 points for the test gap. These results describe the existing AG News subsets. The timed comparisons remain separate. [Replay 94,208 predictions offline and inspect class-level results](runpod/qwen/history/README.md)
+
+[Cross-seed error analysis](runpod/qwen/history/ERROR_STABILITY.md) · At 200 steps, switching optimizers changed correctness on 258 of 1,024 test examples. On 121 of them the direction reversed across seeds. Both optimizers missed [32 examples on every seed](runpod/qwen/history/AG_NEWS_AUDIT.md). Only two of those rows can change the mean accuracy gap under a shared label per row.
+
+[Label sensitivity and cue probe](runpod/qwen/history/LABEL_SENSITIVITY.md) · A separate review of the 258 rows shows how Business and Sci/Tech judgments can change the point estimate. All 15 overall accuracy, macro F1 and weighted F1 intervals include zero. [Reproduce the report on CPU](experiments/ag_news_sensitivity/)
 
 [Fixed-step results and runs](runpod/qwen/README.md#2b-baseline-and-fresh-seed-confirmation) · [Equal-time results and CPU reproduction](runpod/qwen/README.md#equal-training-time-on-qwen35-2b) · [Equal-time GPU run](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/46126970962)
 
@@ -57,6 +82,16 @@ At seed 42, Muon validation weighted F1 was 0.8599 at 0.02, 0.8648 at 0.006 and 
 Muon led by 0.59 percentage points in mean accuracy on the previously used 1,024 test examples. Validation F1 favored a different optimizer at each seed. Mean synchronized step time was 1.011 s for AdamW and 1.107 s for Muon on the same RTX 4090. [Learning-rate screen and paired confirmation](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/45010941362)
 
 </details>
+
+## MiniMind-3 Dense pretraining
+
+On one RTX 4090, the 64M model reached a fixed validation cross-entropy of
+4.264990 nats/token in 540–560 updates with Muon on the projection matrices
+and 1,000–1,060 updates with AdamW. The median paired training time saving
+was **46.84% across four seeds**. Both arms used AdamW for the tied embedding
+and normalization weights. [Study design, measurements and limitations](experiments/minimind_64m_muon/EXTENDED.md#extended-64m-result) · [15-layer 115M experiment](experiments/minimind_64m_muon/DENSE115M.md)
+
+[MiniMind Speedrun](experiments/minimind_64m_muon/SPEEDRUN.md) measures how much training time length grouping saves with AdamW and Muon on a single consumer GPU.
 
 ## Features
 

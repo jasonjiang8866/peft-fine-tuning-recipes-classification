@@ -1,0 +1,12 @@
+{
+  "max_updates": 1600,
+  "screen_updates": 400,
+  "calibration_updates": [400, 1000, 1400],
+  "primary_update": 1000,
+  "screen_seed": 23,
+  "reference_seed": 29,
+  "confirmation_seeds": [789, 1011, 1213, 1415],
+  "adamw_rates": [0.0000625, 0.000125, 0.00025, 0.0005, 0.001],
+  "muon_rates": [0.005, 0.01, 0.02, 0.03, 0.04],
+  "prior_target": 5.378384489898335
+}

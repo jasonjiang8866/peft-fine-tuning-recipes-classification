@@ -3,3 +3,8 @@ benchmark_runs/
 benchmark_smoke/
 .venv-local-gpu/
 local_gpu_runs/
+
+# Private AG News review packets and individual answers
+AG-News-Blind-Review.html
+AG-News-A.csv
+AG-News-B.csv

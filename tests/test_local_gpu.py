@@ -79,6 +79,9 @@ class LocalGpuTests(unittest.TestCase):
         config = {**recipe, "model_revision": "resolved-model-sha",
                   "dataset_revision": "resolved-data-sha", "data_root": str(suite.resolve())}
         write_json(suite / "resolved-config.json", config)
+        environment = {"gpu": "NVIDIA GeForce RTX 5090", "gpu_memory_gib": 31.5,
+                       "cuda_runtime": "12.8", "capability": [12, 0]}
+        write_json(suite / "environment.json", environment)
         records = []
         for seed in recipe["seeds"]:
             for mode in ("adamw", "muon"):
@@ -89,7 +92,16 @@ class LocalGpuTests(unittest.TestCase):
                     (checkpoint / name).write_bytes(b"synthetic placeholder")
                 for resumed in (False, True):
                     run = suite / f"{mode}-{seed}{'-resumed' if resumed else ''}"
-                    report = {"status": "passed", "mode": mode, "seed": seed, "config": config,
+                    integration = {
+                        "accelerator": "Accelerator", "optimizer_wrapper": "AcceleratedOptimizer",
+                        "optimizer_implementation": "OptimizerPair" if mode == "muon" else "AdamW",
+                        "mixed_precision": "bf16", "bf16_autocast_observed": True, "int8_linear_layers": 112,
+                        "parameter_updates": {"lora": True, "head": True},
+                        "gradient_checks": {"lora": True, "head": True},
+                    }
+                    report = {"environment": dict(environment, nvidia_smi=f"snapshot for {run.name}"),
+                              "integration": integration,
+                              "status": "passed", "mode": mode, "seed": seed, "config": config,
                               "global_steps": recipe["max_steps"],
                               "start_step": recipe["checkpoint_step"] if resumed else 0,
                               "resumed_from": str(checkpoint) if resumed else None,
@@ -133,8 +145,101 @@ class LocalGpuTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "missing metrics"):
                     validate_evidence(suite, recipe)
 
+    def test_zero_exit_rejects_failed_precision_in_each_worker(self):
+        for worker in ("adamw-42", "adamw-42-resumed", "muon-42", "muon-42-resumed"):
+            with self.subTest(worker=worker), tempfile.TemporaryDirectory() as tmp:
+                settings = self.settings(Path(tmp))
+                output = Path(settings["output"])
+                path = output / "suite" / worker / "result.json"
+
+                def child(command, **kwargs):
+                    self.suite_evidence(output, settings["recipe"])
+                    report = json.loads(path.read_text())
+                    report["integration"].update(mixed_precision="no", bf16_autocast_observed=False,
+                                                 int8_linear_layers=0)
+                    write_json(path, report)
+                    return subprocess.CompletedProcess(command, 0)
+
+                with patch("local_gpu.smoke.subprocess.run", side_effect=child), \
+                        patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                    self.assertNotEqual(launch(settings, {}), 0)
+                status = json.loads((output / "launcher-status.json").read_text())
+                self.assertIs(status["gpu_validation_passed"], False)
+                self.assertEqual(status["status"], "failed")
+                self.assertIn(str(path), status["error"])
+                self.assertNotIn("GPU smoke passed", stdout.getvalue())
+
+    def test_rejects_incomplete_or_contradictory_integration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recipe = self.settings(root)["recipe"]
+            self.suite_evidence(root, recipe)
+            suite = root / "suite"
+            path = suite / "muon-42-resumed/result.json"
+            original = json.loads(path.read_text())
+            changes = [
+                lambda r: r.pop("integration"),
+                lambda r: r.update(integration=[]),
+                lambda r: r["integration"].update(mixed_precision="fp16"),
+                lambda r: r["integration"].update(bf16_autocast_observed=False),
+                lambda r: r["integration"].update(bf16_autocast_observed=1),
+                lambda r: r["integration"].pop("bf16_autocast_observed"),
+                lambda r: r["integration"].pop("int8_linear_layers"),
+                lambda r: r["integration"].update(int8_linear_layers=0),
+                lambda r: r["integration"].update(int8_linear_layers=True),
+                lambda r: r["integration"].update(int8_linear_layers=1.5),
+                lambda r: r["integration"].update(int8_linear_layers=111),
+                lambda r: r["integration"].update(optimizer_wrapper="AdamW"),
+                lambda r: r["integration"].update(optimizer_implementation="AdamW"),
+                lambda r: r["integration"].update(accelerator=None),
+                lambda r: r.update(global_steps=float(recipe["max_steps"])),
+                lambda r: r.update(start_step=float(recipe["checkpoint_step"])),
+                lambda r: r.pop("environment"),
+                lambda r: r["environment"].update(gpu="cpu"),
+                lambda r: r["environment"].update(capability=[8, 9]),
+                lambda r: r["peak_cuda"]["train"].update(allocated_mib=0),
+                lambda r: r["peak_cuda"]["train"].update(allocated_mib=40000),
+            ]
+            for key in ("parameter_updates", "gradient_checks"):
+                changes.append(lambda r, k=key: r["integration"].pop(k))
+                for group in ("lora", "head"):
+                    for bad in (False, 1, "true"):
+                        changes.append(lambda r, k=key, g=group, v=bad: r["integration"][k].update({g: v}))
+            for index, mutate in enumerate(changes):
+                row = copy.deepcopy(original)
+                mutate(row)
+                write_json(path, row)
+                with self.subTest(index=index), self.assertRaisesRegex(ValueError, path.name):
+                    validate_evidence(suite, recipe)
+            write_json(path, original)
+            validate_evidence(suite, recipe)
+            adamw = suite / "adamw-42/result.json"
+            swapped = json.loads(adamw.read_text())
+            swapped["integration"]["optimizer_implementation"] = "OptimizerPair"
+            write_json(adamw, swapped)
+            with self.assertRaisesRegex(ValueError, "adamw-42/result.json"):
+                validate_evidence(suite, recipe)
+
+    def test_shared_invalid_cuda_environment_cannot_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recipe = self.settings(root)["recipe"]
+            self.suite_evidence(root, recipe)
+            suite = root / "suite"
+            env = suite / "environment.json"
+            valid = json.loads(env.read_text())
+            for key, bad in (("gpu", "cpu"), ("gpu", " "), ("cuda_runtime", None), ("cuda_runtime", "cpu"),
+                             ("capability", [7, 5]), ("capability", [12, True]), ("gpu_memory_gib", 0)):
+                invalid = {**valid, key: bad}
+                write_json(env, invalid)
+                for path in suite.glob("*/result.json"):
+                    report = json.loads(path.read_text())
+                    write_json(path, dict(report, environment=invalid))
+                with self.subTest(field=key, value=bad), self.assertRaisesRegex(ValueError, "environment.json"):
+                    validate_evidence(suite, recipe)
+
     def test_passed_status_requires_complete_evidence(self):
-        for missing in ("summary.json", "summary.md", "summary.csv", "adamw-42/result.json",
+        for missing in ("summary.json", "summary.md", "summary.csv", "environment.json", "adamw-42/result.json",
                         "muon-42/result.json", "muon-42-resumed/result.json",
                         "muon-42-resumed/resume-comparison.json",
                         "adamw-42/final-trainables.pt", "muon-42-resumed/final-state.pt",

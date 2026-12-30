@@ -86,8 +86,8 @@ python3 local_gpu/smoke.py
 Bootstrap refuses an existing target so it cannot silently upgrade another
 environment. Reuse a ready environment without rerunning bootstrap, or choose a
 fresh path after a failed install. `--python` selects an existing environment;
-it never installs dependencies automatically. The launcher itself needs only
-Python 3.9+; bootstrap deliberately requires 3.12 for the pinned GPU environment.
+it never installs dependencies automatically. Use Python 3.12 for both the
+launcher and the pinned GPU environment.
 
 ## Preserved validation and evidence
 
@@ -108,6 +108,15 @@ final tensor/state files and a passed resume comparison with no errors and the
 configured tolerances are required. Missing, empty, malformed or inconsistent
 evidence produces a nonzero exit and `gpu_validation_passed: false`, with the
 offending path in `launcher-status.json`. No success message is printed.
+
+The launcher checks every original and resumed worker against the suite's
+`environment.json` for GPU model, memory capacity, compute capability and CUDA
+runtime. The train allocation peak must be positive and fit the reported capacity.
+The live `nvidia-smi` output can vary and is excluded from the comparison.
+Every report must identify Accelerate's optimizer wrapper and the correct
+implementation (`AdamW` or `OptimizerPair`), observed bf16 autocast, bf16 mixed
+precision and a consistent positive count of int8 layers. Both LoRA and the
+classifier must have passed the gradient and parameter update checks.
 
 This is an artifact completeness/consistency check. It does not deserialize
 tensor files or repeat the numerical comparison; the shared GPU suite performs
