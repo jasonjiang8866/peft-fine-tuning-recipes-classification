@@ -18,7 +18,10 @@ class LocalGpuTests(unittest.TestCase):
     def test_check_config_from_outside_repo_without_site_packages_or_writes(self):
         with tempfile.TemporaryDirectory(prefix="local gpu ") as tmp:
             root = Path(tmp)
-            env = {**os.environ, "LOCAL_GPU_VENV": str(root / "venv with spaces"),
+            # Use an explicit, non-existent device for subprocess fixtures.
+            # An inherited empty mask is intentionally rejected by the CLI.
+            env = {**os.environ, "CUDA_VISIBLE_DEVICES": "-1",
+                   "LOCAL_GPU_VENV": str(root / "venv with spaces"),
                    "HF_HOME": str(root / "cache"), "LOCAL_GPU_OUTPUT_ROOT": str(root / "results")}
             env.pop("LOCAL_GPU_PYTHON", None)
             run = subprocess.run([sys.executable, "-S", str(ROOT / "local_gpu/smoke.py"),
@@ -38,7 +41,7 @@ class LocalGpuTests(unittest.TestCase):
             python.symlink_to(sys.executable)
             run = subprocess.run([sys.executable, "-S", str(ROOT / "local_gpu/smoke.py"),
                                   "--check-config", "--python", str(python)],
-                                 env={**os.environ, "LOCAL_GPU_PYTHON": "/invalid/python"},
+                                 env={**os.environ, "CUDA_VISIBLE_DEVICES": "-1", "LOCAL_GPU_PYTHON": "/invalid/python"},
                                  capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(run.stdout)["python"], str(python))
 
@@ -406,7 +409,8 @@ class LocalGpuTests(unittest.TestCase):
             result = subprocess.run([
                 sys.executable, "-S", str(ROOT / "local_gpu/smoke.py"),
                 "--python", str(python), "--hf-home", str(root / "cache"),
-                "--output", str(output)], cwd=root, capture_output=True, text=True)
+                "--output", str(output)], cwd=root, capture_output=True, text=True,
+                env={**os.environ, "CUDA_VISIBLE_DEVICES": "-1"})
             self.assertNotEqual(result.returncode, 0)
             status = json.loads((output / "launcher-status.json").read_text())
             self.assertFalse(status["gpu_validation_passed"])
