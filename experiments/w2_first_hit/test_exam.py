@@ -48,7 +48,10 @@ class Fake:
         self.calls.append((method, path))
         if path.startswith("/catalog/"):
             assert "minCudaVersion=12.8" in path and "5090" in path and "SECURE" in path
-            return {"price":{"secure":self.rate}, "dataCenters":[{"id":"R","availability":self.capacity}]}
+            result = {"id":GPU, "price":{"secure":self.rate}, "availability":self.capacity}
+            if self.capacity != "NONE":
+                result["dataCenters"] = [{"id":"R","availability":self.capacity}]
+            return result
         if path.startswith("/billing?"):
             d = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
             end = (d+timedelta(days=1)).isoformat()
@@ -125,6 +128,29 @@ class Check(unittest.TestCase):
         self.assertTrue(all(method == "GET" for method, _ in self.api.calls))
         c.pod.budget.assert_called_once_with(self.api, reserve=3)
         self.assertFalse((c.PRIVATE/"allocation.json").exists())
+
+    def test_no_stock_receipt_without_data_centers(self):
+        self.api.capacity = "NONE"
+        c.main("run")
+        pre = json.loads((c.OUT/"preflight.json").read_bytes())
+        self.assertEqual((pre["availability"], pre["eligible"], pre["quoted_usd_per_hour"]), ("NONE", 0, 1.1))
+        self.assertFalse((c.PRIVATE/"allocation.json").exists())
+        with self.assertRaisesRegex(RuntimeError, "No eligible"):
+            self.paid()
+        self.assertNotIn(("POST","/pods"), self.api.calls)
+
+    def test_invalid_or_contradictory_stock(self):
+        ready = {"id":"R","availability":"HIGH"}
+        for data in ({}, {"availability":"HIGH"}, {"availability":"UNKNOWN"},
+                     {"availability":"NONE","dataCenters":[ready]},
+                     {"availability":"LOW","dataCenters":[ready,ready]},
+                     {"availability":"LOW","dataCenters":[None]},
+                     {"availability":"NONE","dataCenters":None},
+                     {"availability":"MEDIUM","dataCenters":[dict(ready, id="")]},
+                     {"id":"other","availability":"LOW","dataCenters":[ready]}):
+            with self.subTest(data=data), self.assertRaises(RuntimeError):
+                c.capacity({"id":GPU, **data})
+        self.assertEqual(c.capacity({"id":GPU, "availability":"NONE","dataCenters":[]}), ("NONE",[]))
 
     def test_ref_attempt_and_hash(self):
         for k,v in dict(GITHUB_REF="refs/heads/example", GITHUB_RUN_ATTEMPT="2", W2_EXPECTED_SHA="c"*40,

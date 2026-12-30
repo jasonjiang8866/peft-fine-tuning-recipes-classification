@@ -7,7 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_study import write_run
@@ -175,41 +175,34 @@ class Transfer(unittest.TestCase):
 
 
 class Budget(unittest.TestCase):
-    def test_independent_headroom_covers_full_duration_and_validates_rows(self):
-        from datetime import datetime, timezone
-        from unittest.mock import Mock
+    def test_single_snapshot_and_full_duration_guard(self):
+        from runpod.qwen import provider
 
-        import graph_budget
-
-        now = datetime(2026, 6, 3, 12, tzinfo=timezone.utc)
-        query = dict(startTime="2026-06-01T00:00:00Z", endTime="2026-06-04T00:00:00Z", bucketSize="day")
-        row = dict(startTime="2026-06-02T00:00:00Z", endTime="2026-06-03T00:00:00Z", totalAmount=493)
-        history = dict(metadata=dict(query=query, totals=dict(totalAmount=493), recordCount=1), records=[row])
-        api = Mock()
-        data = {"/billing/balance": {"balanceAmount": 5}, "/account/limits": {"spendRate": {"current": 1}},
-                "/billing?bucketSize=day&lastN=3": history}
-        api.call.side_effect = data.__getitem__
-        with patch.object(graph_budget, "datetime", wraps=datetime) as clock:
-            clock.now.return_value = now
-            self.assertEqual(graph_budget.verify_headroom(api, 4., 150),
-                             dict(rest_headroom_sufficient=True, projection_minutes=150))
-            for obj, change in ((data["/account/limits"], {"spendRate": {"current": 2}}),
-                                (data["/billing/balance"], {"balanceAmount": 3}),
-                                (history, {"pagination": {"hasNextPage": True}}),
-                                (history["metadata"], {"recordCount": 2}), (row, {"totalAmount": True}),
-                                (row, {"totalAmount": 30}), (query, {"endTime": "2026-06-03T00:00:00Z"})):
-                with patch.dict(obj, change), self.assertRaisesRegex(RuntimeError, "headroom"):
-                    graph_budget.verify_headroom(api, 4., 150)
-
-    def test_rest_rejection_precedes_creation(self):
         env = dict(GITHUB_REPOSITORY=pod.REPOSITORY, GITHUB_SHA=SHA, GITHUB_RUN_ID="123",
                    GITHUB_RUN_ATTEMPT="1", GITHUB_REF="refs/heads/main", MINIMIND_USD="4",
                    MINIMIND_MINUTES="150", MINIMIND_CONFIRM_PAID="true", MINIMIND_STAGE=race.FULL)
+        api = Mock(key="fixture")
+        api.listing.return_value = []
+        api.call.return_value = {"price": {"secure": .89}, "dataCenters": [{"id": "r", "availability": "HIGH"}]}
         with (tempfile.TemporaryDirectory() as tmp, patch.object(pod, "OUT", Path(tmp)),
-              patch.dict(pod.os.environ, env), patch.object(pod, "Runpod"),
-              patch.object(pod, "preflight", return_value=dict(total_usd=4, total_minutes=150, budget={})),
-              patch("graph_budget.verify_headroom", side_effect=RuntimeError("headroom")),
+              patch.dict(pod.os.environ, env), patch.object(pod, "Runpod", return_value=api),
+              patch.object(provider, "read_account", return_value=(10, 2, 492)) as rest,
+              patch.object(provider, "read_legacy", return_value=((10, 1, 490), [])) as legacy,
               patch.object(pod, "launch") as launch, patch.object(sys, "argv", ["pod.py", "launch"])):
+            # An hour of ongoing spend fits, but the full 150 minutes exceed the monthly cap.
             with self.assertRaisesRegex(RuntimeError, "headroom"):
                 pod.main()
+            legacy.assert_not_called()
+            rest.return_value = (10, 1, 491)
+            with self.assertRaisesRegex(RuntimeError, "disagree"):
+                pod.main()
             launch.assert_not_called()
+            legacy.return_value = (rest.return_value, [])
+            pod.main()
+            self.assertEqual((rest.call_count, legacy.call_count), (3, 2))
+            self.assertTrue(all(c.args[0].startswith("/catalog/") for c in api.call.call_args_list))
+            launch.assert_called_once()
+            offer = launch.call_args.args[-1]
+            self.assertEqual(offer["budget"]["projection_minutes"], 150)
+            self.assertTrue(offer["budget"]["comparison_passed"])
+            self.assertEqual(offer["max_work_s"], 8700)

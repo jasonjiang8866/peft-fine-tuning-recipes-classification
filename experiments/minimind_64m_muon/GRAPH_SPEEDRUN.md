@@ -89,7 +89,8 @@ python -S graph_race.py /tmp/mm-grace --stage speedrun-graph-115m --revision "$(
 For a downloaded Actions archive, check out the run's exact commit and use
 its extracted `results` directory. The verifier requires 32 files, including
 the manifest and the independently reconstructed summary. The manual GPU
-workflow defaults to read-only preflight. It checks both the existing account
-limit and full-duration REST headroom, reserves time and cost for cleanup and
-accepts completed trajectories incrementally. A paid dispatch requests one
+workflow defaults to read-only preflight. The [shared budget guard](../../runpod/README.md)
+requires full-duration headroom and agreement between REST and GraphQL.
+It blocks disputed snapshots before allocation. The controller reserves time
+and cost for cleanup and accepts completed trajectories incrementally. A paid dispatch requests one
 GPU once. No automatic restart or new allocation follows a timeout.

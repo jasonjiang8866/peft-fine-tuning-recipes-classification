@@ -57,9 +57,11 @@ def preflight(api, usd, minutes):
         raise RuntimeError("No eligible secure RTX 4090 placement")
     rate = catalog.get("price", {}).get("secure")
     seconds = work_seconds(usd, minutes, rate)
+    if os.environ.get("MINIMIND_STAGE") == graph_race.FULL:
+        print(f"RTX 4090 | eligible regions {len(regions)} | USD {rate}/h | work window {seconds}s", flush=True)
     return dict(rate=rate, gpu=GPU, requested_regions=regions, min_cuda="12.8", image=IMAGE,
                 total_usd=usd, total_minutes=minutes, max_work_s=seconds, cleanup_reserve_s=CLEANUP_S,
-                extras_reserve_usd=EXTRAS, budget=budget(api, reserve=usd))
+                extras_reserve_usd=EXTRAS, budget=budget(api, reserve=usd, horizon_minutes=minutes))
 
 
 def cleanup(api, owner):
@@ -335,9 +337,6 @@ def main():
     if args.action == "cleanup":
         return cleanup(api, owner)
     offer = preflight(api, float(os.environ["MINIMIND_USD"]), int(os.environ["MINIMIND_MINUTES"]))
-    if stage == graph_race.FULL:
-        from graph_budget import verify_headroom
-        offer["budget"].update(verify_headroom(api, offer["total_usd"], offer["total_minutes"]))
     save(OUT / "preflight.json", offer)
     if args.action == "launch":
         if (os.environ["GITHUB_REF"] != "refs/heads/main" or os.environ["GITHUB_RUN_ATTEMPT"] != "1"
