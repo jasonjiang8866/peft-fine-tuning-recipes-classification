@@ -1,0 +1,71 @@
+name: W2 offline first hit
+on:
+  pull_request:
+    paths:
+      - 'experiments/w2_first_hit/**'
+      - '.github/workflows/w2-first-hit.yml'
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full reviewed main commit (40 lowercase hex digits)
+        type: string
+        required: true
+      confirm_paid:
+        description: One RTX 5090 only, USD 3 and 45 min including cleanup (false is read-only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Exercise controls without credentials
+        run: python -S -m unittest discover -s experiments/w2_first_hit -v
+      - name: Check network filter and random CPU forward in the pinned image
+        if: github.event_name == 'pull_request' || inputs.confirm_paid
+        run: |
+          image=$(jq -er .container_image runpod/pod-template.json)
+          docker run --rm --entrypoint /bin/bash -v "$PWD/experiments/w2_first_hit:/exam:ro" \
+            "$image" /exam/bootstrap.sh --smoke
+
+  exam:
+    needs: check
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'jasonjiang8866/peft-fine-tuning-recipes-classification'
+      && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.run_attempt == '1'
+    concurrency:
+      group: qwen35-paid-gpu
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    env:
+      W2_CONFIRM_PAID: ${{ inputs.confirm_paid }}
+      W2_EXPECTED_SHA: ${{ inputs.expected_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read the live offer and budget before any allocation
+        timeout-minutes: 49
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: python -S experiments/w2_first_hit/controller.py run
+      - name: Independently verify removal of the owned temporary Pod
+        if: always() && hashFiles('w2-private/allocation.json') != ''
+        timeout-minutes: 5
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: python -S experiments/w2_first_hit/controller.py cleanup
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: w2-first-hit
+          path: w2-evidence/
+          if-no-files-found: warn
+          retention-days: 14
