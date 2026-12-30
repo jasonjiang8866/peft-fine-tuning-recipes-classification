@@ -42,7 +42,12 @@ docker run --rm --entrypoint /bin/bash -v "$PWD/experiments/w2_first_hit:/exam:r
 
 The [workflow](../../.github/workflows/w2-first-hit.yml) runs checks on PRs.
 Manual dispatch requires the reviewed main SHA. Leave confirm_paid disabled
-for a placement and budget check only. Enable it only for an approved attempt.
+for a placement and budget check only. A successful read with `availability=NONE`
+and zero eligible regions records the quote without allocating a GPU. The
+[GPU catalog](https://docs.runpod.io/api-reference-v2/catalog/get-a-gpu-type)
+can omit the region list when the configuration is unavailable everywhere.
+Contradictory or incomplete responses fail closed. Enable confirm_paid only
+for an approved attempt with eligible placements.
 Use one Secure RTX 5090, host CUDA at least 12.8, maximum USD 2/hour, 45 GB
 temporary container disk, no persistent volume or SSH. The USD 3 planning
 envelope allows 40 work minutes and 5 cleanup minutes plus USD 1 for extras.

@@ -59,6 +59,26 @@ def account_guard(api):
         raise RuntimeError("Unverified account headroom")
 
 
+def capacity(catalog):
+    """An unavailable configuration omits dataCenters. Unknown is never a placement."""
+    levels = ("LOW", "MEDIUM", "HIGH")
+    overall = catalog.get("availability")
+    centers = catalog.get("dataCenters", [])
+    if catalog.get("id") != GPU or overall not in (*levels, "NONE") or not isinstance(centers, list):
+        raise RuntimeError("Invalid RTX 5090 availability receipt")
+    observed = {}
+    for center in centers:
+        if (not isinstance(center, dict) or not isinstance(center.get("id"), str)
+                or not re.fullmatch("[A-Za-z0-9_-]{1,64}", center["id"]) or center["id"] in observed
+                or center.get("availability") not in (*levels, "NONE")):
+            raise RuntimeError("Invalid placement record")
+        observed[center["id"]] = center["availability"]
+    regions = [key for key, level in observed.items() if level in levels]
+    if bool(regions) != (overall in levels):
+        raise RuntimeError("Overall availability and eligible placements disagree")
+    return overall, regions
+
+
 def preflight(api):
     if any((p.get("env") or {}).get("BENCH_OWNER") == REPOSITORY for p in api.listing("/pods", "pods")):
         raise RuntimeError("Repository allocation already present")
@@ -66,15 +86,14 @@ def preflight(api):
     catalog = api.call("/catalog/gpus/" + quote(GPU, safe="") +
                        "?include=AVAILABILITY&product=POD&cloud=SECURE&count=1&minCudaVersion=12.8")
     rate = check_price(catalog["price"]["secure"])
-    regions = [r["id"] for r in catalog["dataCenters"]
-               if r.get("availability") in {"LOW", "MEDIUM", "HIGH"} and r.get("id")]
+    overall, regions = capacity(catalog)
     pod.save(OUT / "preflight.json", dict(gpu=GPU, min_cuda="12.8", eligible=len(regions),
+             availability=overall, checked_utc=datetime.now(timezone.utc).isoformat(),
              quoted_usd_per_hour=rate, image=pod.IMAGE, max_minutes=MINUTES, total_usd=USD,
              cleanup_s=CLEANUP, reserve_usd=RESERVE, monthly_checks_passed=True,
              max_compute_usd=rate*MINUTES/60, source=os.environ["GITHUB_SHA"]))
-    print(f"RTX 5090 | eligible regions {len(regions)} | USD {rate}/h | both budget checks passed", flush=True)
-    if not regions:
-        raise RuntimeError("No eligible secure RTX 5090")
+    print(f"RTX 5090 | {overall} | eligible regions {len(regions)} | USD {rate}/h | both budget checks passed",
+          flush=True)
     return rate, regions
 
 
@@ -193,6 +212,8 @@ def main(action):
         raise RuntimeError("Reruns forbidden")
     rate, regions = preflight(api)
     if os.environ["W2_CONFIRM_PAID"] == "true":
+        if not regions:
+            raise RuntimeError("No eligible secure RTX 5090 placement")
         try:
             launch(api, owner, sha, rate, regions)
         finally:
