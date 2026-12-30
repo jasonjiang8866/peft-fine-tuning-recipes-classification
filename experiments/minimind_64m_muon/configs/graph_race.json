@@ -1,0 +1,36 @@
+{
+  "source_run": 50589440801,
+  "blocks": [
+    {
+      "seed": 42,
+      "order": "AMG",
+      "order_sha256": "3050a934f1137e3c9ed90fb1324d9d96ca3c4b0387f151c6ef47318bab78d15b",
+      "counts_sha256": "863a6ecaee80828a8502f653b784d618ee13eb9a1d28c36924467bf77a7c71cf"
+    },
+    {
+      "seed": 789,
+      "order": "AMG",
+      "order_sha256": "aed91e9259612e6967644dc379c8ceb931c793f917e0417490b0ab2d0a98684a",
+      "counts_sha256": "f134e20216f471719d4e7b54affcb942b1186be0d4504f9cff87cd850a84d6c8"
+    },
+    {
+      "seed": 1011,
+      "order": "MGA",
+      "order_sha256": "20ef2abf92ee7200977e110e16bf322b2eb06f4f19d86a827f13480b67e5f7c5",
+      "counts_sha256": "fd68879640c350212c306255b261f9922691ab27e853218cb580324a11208c1e"
+    },
+    {
+      "seed": 1213,
+      "order": "GAM",
+      "order_sha256": "026c4fefc924d41406bb5dc9a0bcfccd3cf93b7edd11a5d76f991e36bb39582a",
+      "counts_sha256": "f6d41947ed30dd17669b0fa8e7af4dbc7b8221cf3fe06a5c24e346184c7bba0e"
+    },
+    {
+      "seed": 1415,
+      "order": "GMA",
+      "order_sha256": "1428102beed7f1f8578d467c6b3128e5118a4111cd8fa0bcc0c3ba6e1d72a8b0",
+      "counts_sha256": "c8456de9a03ed9ac4eaaa7484a6a5e3e8435130805446eaa1e65918fd39e2914"
+    }
+  ],
+  "cpu_order_sha256": "09c5e089007c10ef7e8845ce0ab913d45c8709b28a0bb6ae4a4d57f09704c4cf"
+}

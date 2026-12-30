@@ -11,17 +11,19 @@ import subprocess
 import sys
 import threading
 
+import graph_race
 import speedrun
 import speedrun_graph
 
 HERE = Path(__file__).resolve().parent
+PROGRESS = {speedrun.FULL: speedrun, graph_race.FULL: graph_race}
 ROOT = Path("/tmp/minimind-job")
 RESULT = {"status": "booting"}
 
 
-def completed_files(root, offset):
+def completed_files(root, offset, stage=speedrun.FULL):
     """Send only newly completed trajectories. The poller's offset acknowledges durable copies."""
-    runs = speedrun.paths(speedrun.FULL)
+    runs = PROGRESS[stage].paths(stage)
     if not 0 <= offset <= len(runs):
         raise ValueError("Invalid trajectory offset")
     count = 0
@@ -75,7 +77,7 @@ def work():
         files = {}
         total = 0
         # Graph results already contain the verified input manifest.
-        extra = [] if stage == speedrun_graph.GPU else [cache / "manifest.json"]
+        extra = [] if stage in (speedrun_graph.GPU, graph_race.FULL) else [cache / "manifest.json"]
         for path in [*extra, *sorted(out.rglob("*"))]:
             if not path.is_file() or path.is_symlink() or path.suffix not in {".json", ".jsonl", ".csv", ".png"}:
                 continue
@@ -98,12 +100,12 @@ class Results(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         progress = re.fullmatch(r"/result/([0-9]{1,2})", self.path)
-        if self.path != "/result" and not (progress and os.environ["MINIMIND_STAGE"] == speedrun.FULL):
+        if self.path != "/result" and not (progress and os.environ["MINIMIND_STAGE"] in PROGRESS):
             self.send_error(404)
             return
         receipt = dict(RESULT, commit=os.environ["MINIMIND_SHA"], pod=os.environ["RUNPOD_POD_ID"])
-        if progress and receipt["status"] in ("running", "failed") and receipt["stage"] == speedrun.FULL:
-            receipt.update(completed_files(ROOT, int(progress[1])))
+        if progress and receipt["status"] in ("running", "failed") and receipt["stage"] in PROGRESS:
+            receipt.update(completed_files(ROOT, int(progress[1]), receipt["stage"]))
         elif receipt["status"] == "running" and receipt["stage"] == os.environ["MINIMIND_STAGE"]:
             receipt["completed"] = sum(1 for _ in (ROOT / "results").rglob("run.json"))
         payload = json.dumps(receipt).encode()

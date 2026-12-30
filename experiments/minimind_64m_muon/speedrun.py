@@ -67,7 +67,7 @@ def check_block(root, phase, seed, cells, revision=None, manifest_sha=None, gpu_
     for cell in cells:
         layout, arm = cell.split("-")
         meta, rows = read_run(root / phase / str(seed) / cell)
-        if (("timeline_sha256" in meta) != profiling
+        if ("graph_race" in meta or ("timeline_sha256" in meta) != profiling
                 or (root / phase / str(seed) / cell / "timeline.json").exists() != profiling):
             raise ValueError("Timeline evidence is exclusive to a profile stage")
         if (meta["phase"], meta["seed"], meta["arm"], meta["layout"], meta["updates"], meta["matrix_lr"]) != (

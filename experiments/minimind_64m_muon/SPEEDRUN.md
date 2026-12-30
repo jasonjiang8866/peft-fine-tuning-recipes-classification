@@ -7,6 +7,8 @@ in §2.1.3.1.3 of the GPT-6.3 Astra system card inspired the 89.43% goal.
 That evaluation used one H100 per trial. This experiment has its own model,
 data, baseline, target and four paired seeds. Its score belongs to MiniMind.
 
+[Round 2 · Muon with CUDA Graphs](GRAPH_SPEEDRUN.md) measures time to the same validation CE against fresh AdamW and eager Muon controls.
+
 ## Round 1 · completed repeat, Run 02
 
 [Interactive report](../../docs/MiniMind-Speedrun-115M-Run02.html) · [16 first crossings](results/speedrun-115m-50589440801.csv) · [RTX 4090 run 50589440801](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/50589440801)

@@ -10,6 +10,8 @@ It changes depth from 8 to 15, repeats the LR selection, and uses an independent
 
 [MiniMind Speedrun](SPEEDRUN.md) tests length grouping with both optimizers against the frozen 115M target.
 
+[Round 2 · Muon with CUDA Graphs](GRAPH_SPEEDRUN.md) measures time to the same validation CE against fresh AdamW and eager Muon controls.
+
 [Same-device 64M and 115M validation](CROSS_SCALE.md) freezes four new seeds, both optimizers and a shared CE target. The CPU check and short pilot are unscored.
 
 ## Reproduce

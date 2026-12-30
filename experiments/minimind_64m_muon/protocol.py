@@ -16,6 +16,8 @@ GPU_STAGES = {"smoke": "study", "smoke-115m": "dense115m", **{key: key for key i
 CPU_STAGES["cpu-speedrun-115m"] = "dense115m"
 CPU_STAGES["cpu-profile-115m"] = "dense115m"
 CPU_STAGES["cpu-graph-115m"] = "dense115m"
+CPU_STAGES["cpu-speedrun-graph-115m"] = "dense115m"
+GPU_STAGES["speedrun-graph-115m"] = "dense115m"
 GPU_STAGES["graph-115m"] = "dense115m"
 GPU_STAGES["profile-115m"] = "dense115m"
 GPU_STAGES.update({"speedrun-smoke-115m": "dense115m", "speedrun-115m": "dense115m"})
