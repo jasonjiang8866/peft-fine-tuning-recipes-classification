@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="MiniMind 115M · RTX 4090 实测。对照有效标签、执行时间和设备时间线，再用四组固定长度实验隔离 CUDA Graph 回放的影响。">
+<title>MiniMind 115M · GPU 的时间花在哪里？</title>
+<style>
+:root{--ink:#122e31;--paper:#f5f4ee;--line:#ced7cd;--sea:#006956;--mint:#92e2c1;--amber:#ffc17d;--burnt:#a0431f;--sub:#4f6464;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.75 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{width:min(1080px,92vw);margin:auto}
+h1,h2,h3,p{margin:0}
+a{color:var(--sea);text-underline-offset:4px}
+header,footer,.row,nav,.key,.head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header,footer{min-height:70px;font-size:14px;border-bottom:1px solid var(--line)}
+.brand,.cap,.stepno,.mono,.tiny{font:600 12px/1.55 var(--mono);letter-spacing:.07em}
+.brand{display:flex;align-items:center;gap:10px}
+.logo{width:32px;height:24px;display:flex;align-items:center;gap:3px}
+.logo i{width:4px;border-radius:1px;background:var(--sea);height:var(--height)}
+em{font-style:normal;color:var(--sea)}
+.cap,.stepno{color:var(--sea)}
+.hero{padding:48px 0 32px}
+h1{font-size:clamp(32px,4.9vw,57px);line-height:1.27;letter-spacing:-.045em;margin:15px 0 21px;max-width:940px}
+.hero p{max-width:780px;color:var(--sub)}
+.hero strong{color:var(--ink)}
+section{border-top:1px solid var(--line);padding:32px 0 38px}
+h2{font-size:clamp(23px,3vw,32px);letter-spacing:-.035em;line-height:1.35;margin-top:6px}
+h3{font-size:18px;line-height:1.5}
+button,.upload{font:600 14px/1.5 system-ui,sans-serif;padding:10px 18px;border:none;background:transparent;color:var(--ink);cursor:pointer;border-radius:8px}
+button[aria-pressed=true]{color:white;background:var(--sea)}
+button:focus-visible,a:focus-visible,input:focus-visible,.upload:focus-within{outline-offset:4px;outline:3px solid #bd6726}
+nav{background:#e4e8df;gap:3px;padding:4px;border-radius:11px;width:fit-content;flex-wrap:nowrap}
+nav button{flex:1}
+.columns{display:grid;grid-template-columns:1fr 1.08fr;gap:38px;margin-top:27px}
+.chart{padding-top:16px;border-top:2px solid var(--sea)}
+.chart h3{margin-bottom:20px}
+.barrow{margin:12px 0}
+.barrow .row{font-size:14px;gap:6px}
+.barrow strong,.readout{font-family:var(--mono);letter-spacing:-.03em}
+.rail{display:flex;height:18px;border-radius:3px;overflow:hidden;margin:5px 0 10px;background:#dfe4dc}
+.rail b{background:var(--sea);height:100%}
+.rail i{background:#c77445}
+.note,.fine{font-size:14px;color:var(--sub);line-height:1.7}
+.note{margin-top:14px}
+.key{justify-content:flex-start;font-size:13px;gap:14px;color:var(--sub)}
+.key span:before{content:"";display:inline-block;width:10px;height:10px;background:var(--swatch);margin-right:6px;border-radius:2px}
+strong{font-weight:680}
+.finding{margin-top:25px;display:flex;gap:22px;align-items:center;border-left:4px solid var(--sea);background:#e3ede5;padding:17px 20px}
+.finding b{font:650 30px/1.2 var(--mono);color:var(--sea);letter-spacing:-.055em;white-space:nowrap}
+.finding p{font-size:15px}
+.trace{padding:30px clamp(16px,3vw,36px);border:none;border-radius:18px;background:#102e32;color:#f1faf3}
+.trace .cap,.trace .readout{color:var(--mint)}
+.trace p,.trace .fine{color:#c1d4d1}
+.trace h2{margin-bottom:14px}
+.trace .key{color:#d8e7e0}
+.trace a{color:var(--mint)}
+.trace p{font-size:15px}
+.tracks{margin:22px 0}
+.track{margin-top:19px}
+.track .row{font-size:14px;gap:4px}
+.track output{color:#dceee6;font:500 13px/1.5 var(--mono)}
+.trackbox{display:grid;grid-template-columns:repeat(120,1fr);gap:1px;align-items:end;background:#203e43;border-radius:3px;height:72px;margin:6px 0;position:relative}
+.trackbox i{display:block;background:var(--mint)}
+.trackbox:after{content:"";position:absolute;top:-2px;bottom:-2px;left:var(--x);width:2px;background:var(--amber);pointer-events:none}
+.ticks{display:flex;justify-content:space-between;color:#c0d8d7;font:12px var(--mono)}
+input[type=range]{margin:10px 0 0;width:100%;accent-color:var(--amber);cursor:ew-resize}
+.readout{margin-top:4px;min-height:28px;font-size:14px}
+.stats{border-top:1px solid #405b5f;border-bottom:1px solid #405b5f;display:grid;grid-template-columns:repeat(3,1fr);padding:19px 0;gap:15px;margin-bottom:19px}
+.stats b{display:block;color:var(--mint);font:600 clamp(18px,3.1vw,32px)/1.45 var(--mono);letter-spacing:-.05em}
+.stats span:nth-child(2) b{color:var(--amber)}
+.stats span{font-size:13px;color:#c9d8d4}
+.flow{margin:32px 0 0;border:0}
+.flow>p{margin:15px 0 20px}
+.modes{display:grid;grid-template-columns:repeat(4,1fr);background:#e5e8df;border-radius:10px;padding:4px;gap:4px}
+.modes button{text-align:left;padding:14px 15px}
+.modes button span{display:block;font:500 12px/1.6 var(--mono);opacity:.92}
+.detail{background:#fffef9;border:1px solid #e0e4d9;padding:22px 25px;border-radius:10px;margin-top:13px}
+.detail h3{color:var(--sea);margin-bottom:5px}
+.detail .mono{font-size:13px;color:var(--burnt);letter-spacing:0;margin-top:13px}
+.rules{padding:0;list-style:none;margin:20px 0 0}
+.rules li{display:grid;grid-template-columns:135px 1fr;border-top:1px solid var(--line);padding:14px 0;gap:14px;font-size:15px}
+.rules li strong{color:var(--sea)}
+.upload{position:relative;display:inline-block;color:white;background:var(--sea);overflow:hidden;vertical-align:middle}
+.archive{background:#fffef9;border:1px solid var(--sea);color:var(--sea);text-decoration:none}
+.archive:hover{text-decoration:underline}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+input[type=file]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+#preview{margin-top:16px;font-size:15px}
+#preview b{font-family:var(--mono)}
+details{border-top:1px solid var(--line);padding-top:18px}
+summary{font-weight:650;cursor:pointer}
+details p{margin-top:12px;font-size:14px;color:var(--sub)}
+code{overflow-wrap:anywhere;font:13px/1.65 var(--mono)}
+footer{padding:20px 0 30px;color:var(--sub)}
+@media(max-width:720px){
+header{min-height:58px}.brand{font-size:11px;letter-spacing:.025em}.hero{padding:30px 0 24px}h1{font-size:clamp(26px,6.9vw,39px)}
+.columns{grid-template-columns:1fr;gap:22px}.finding{display:block;padding:16px}.finding p{margin-top:6px}
+section{padding:24px 0}.trace{padding:23px 15px}.stats{gap:7px}.stats span{font-size:12px}.stats b{font-size:clamp(16px,4.8vw,23px)}
+.trace .row{align-items:baseline}.track output{font-size:12px}.trackbox{gap:0}.modes{grid-template-columns:1fr 1fr}
+.modes button{padding:10px 12px}.detail{padding:16px}.rules li{grid-template-columns:1fr;gap:4px}.readout{font-size:13px}
+.flow{margin-top:5px}.note{font-size:14px}
+}
+@media print{section,.detail,.trace{break-inside:avoid}.trace{print-color-adjust:exact}.upload,input{display:none}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><span class="logo" aria-hidden="true"><i style="--height:35%"></i><i style="--height:85%"></i><i style="--height:54%"></i><i style="--height:100%"></i><i style="--height:65%"></i></span>MINIMIND / SPEEDRUN</div>
+<a href="index.html">研究报告目录 ↗</a>
+</header>
+<main>
+<div class="hero">
+<div class="row"><div class="cap">115M DENSE　 /　 RTX 4090　 /　 SEED 42</div><span class="fine">单卡诊断 · 不计分</span></div>
+<h1>输入位置少了 <em>46.52%</em>，<br>Muon 每步只快 <em>0.27%</em>？</h1>
+<p>分组缩短了计算序列，单步耗时却几乎没变。把训练和跟踪分开看，才能看清哪些时间省下来了，哪些又增加了。<strong>新一轮 CUDA Graph 回放尚待真卡验证。</strong></p>
+</div>
+<section>
+<div class="head">
+<div><div class="stepno">01　/　已测 · 常规训练</div><h2>同样的目标词元，两种排法</h2></div>
+<nav aria-label="选择已测优化器"><button data-arm="muon" aria-pressed="true">Muon</button><button data-arm="adamw" aria-pressed="false">AdamW</button></nav>
+</div>
+<div class="columns">
+<div class="chart"><h3>前 20 步的输入位置总数</h3><div id="positions"></div><p class="note">两组都保留了 72,213 个有效预测目标。分组只在同一步内重排文档，再裁掉末尾填充。</p></div>
+<div class="chart"><h3>第 5–20 步的平均 CUDA 事件耗时</h3><div id="times"></div>
+<div class="key"><span style="--swatch:var(--sea)">输入与前后向</span><span style="--swatch:#c77445">裁剪与优化器</span></div></div>
+</div>
+<div class="finding" aria-live="polite"><b id="gain"></b><p id="ordinary"></p></div>
+</section>
+<section class="trace">
+<div class="cap" id="traceTitle">02　/　第 21 步 · 单独跟踪</div>
+<h2>设备活动减少，空档却变长了</h2>
+<p>这是额外的一步，含 2,352 个有效目标。下方每根线表示一个 5 毫秒窗口内，跟踪器记录到内核执行、内存复制或清零的时间占比。同一时刻的并发活动只算一次。</p>
+<div class="tracks">
+<div class="track"><div class="row"><strong>固定长度</strong><output id="fixedText"></output></div><div class="trackbox" id="fixed"></div></div>
+<div class="track"><div class="row"><strong>按长度分组</strong><output id="groupedText"></output></div><div class="trackbox" id="grouped"></div></div>
+<div class="ticks"><span>0</span><span>150</span><span>300</span><span>450</span><span>600 ms</span></div>
+<input aria-label="检查第 21 步时间窗口" type="range" min="0" max="119" value="40" id="cursor">
+<div id="sample" class="readout" aria-live="polite"></div>
+</div>
+<div class="stats"><span>设备活动变化<b id="busy"></b></span><span>未覆盖时间变化<b id="gap"></b></span><span>整步耗时变化<b id="total"></b></span></div>
+<p id="offset"></p>
+<p class="note">跟踪本身会增加开销，步骤中的空档也可能包含等待或未记录的活动。不能由此断定 CPU 是瓶颈。末尾不足 5 毫秒的窗口按实际时长计算。</p>
+</section>
+<section class="flow">
+<div class="stepno">03　/　下一轮 · 待验证</div>
+<h2>把一次提速拆成四组对照</h2>
+<p>锁定版 MiniMind 在每次前向传播时读取旋转位置编码（RoPE）的一个数值，用它决定是否重新初始化。这次读取需要把设备上的值交给 Python。先在稠密训练路径中移出这项检查，再测缓冲区和回放。</p>
+<div class="modes" role="group" aria-label="选择实验路径">
+<button data-mode="0" aria-pressed="false"><span>A / NATIVE</span>原版执行</button>
+<button data-mode="1" aria-pressed="false"><span>B / HOISTED</span>移出检查</button>
+<button data-mode="2" aria-pressed="false"><span>C / STATIC</span>复用缓冲区</button>
+<button data-mode="3" aria-pressed="true"><span>D / GRAPH</span>CUDA 回放</button>
+</div>
+<div class="detail" aria-live="polite"><h3 id="modeTitle"></h3><p id="modeText"></p><div class="mono" id="compare"></div></div>
+<div class="finding"><b>12 / 12</b><p><strong>两次 CPU 对照各通过 12 项检查。</strong> 在 4 × 32 合成样本上，三步后验证交叉熵为 7.765384（12 月 23 日）和 7.765388（12 月 26 日）。同一轮的 A、B、C 三组最终权重哈希一致，两轮之间有差异。两次 16 × 512 全宽检查均覆盖 3,497 个有效目标，原版和静态组的损失及裁剪前梯度逐项相同。D 组仍需真卡。</p></div>
+<ul class="rules">
+<li><strong>同一条训练轨迹</strong><span>每次从相同权重开始，使用同一批文档和学习率。固定 16 × 512，每次更新累积 4 个微批次。每组都在四个执行位置各运行一次，重复的是同一个种子。</span></li>
+<li><strong>先验证计算</strong><span>在相同权重下依次输入第一批、第二批、第一批，逐次核对交叉熵和 115,533,888 个参数的裁剪前梯度。训练结束后再测第一批，检查回放是否读取更新后的权重。</span></li>
+<li><strong>再看整步</strong><span>先预热 4 步，再测 16 步。主指标为每轮 D 相对 C 的整步墙钟节时，保留负值。捕获耗时和显存单列。四轮结果不能替代达到验证损失目标的计分实验。</span></li>
+</ul>
+</section>
+<section>
+<div class="head"><div><div class="stepno">04　/　离线复核</div><h2>查看本地实验摘要</h2></div>
+<div class="actions"><a class="upload archive" href="evidence/MiniMind-115M-Graph-CPU.zip" download>下载 CPU 结果 ZIP ↓</a>
+<label class="upload">打开 graph.json<input id="load" type="file" accept=".json,application/json"></label></div></div>
+<p class="note">解压后，选择日期目录里的 graph.json。页面只在本机读取文件，不会上传。公开包附有 SHA256SUMS，可检查文件是否完整。摘要预览不能验证硬件或替代原始记录的校验。</p>
+<div id="preview" aria-live="polite">尚未载入结果。CPU 验收不提供 GPU 计时。</div>
+</section>
+<section>
+<details><summary>数据出处与复核方法</summary>
+<p><a href="https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/51050174136">RTX 4090 诊断记录 ↗</a>　·　<a href="https://github.com/jingyaogong/minimind/blob/96de8920ad12d888fb5c1c8ab4a42065f4c2ed98/model/model_minimind.py">MiniMind 源码 ↗</a>　·　<a href="https://docs.pytorch.org/docs/2.9/notes/cuda.html#constraints">PyTorch 2.9 捕获限制 ↗</a></p>
+<p>第 5–20 步取每组 16 次 CUDA 事件的均值。第 21 步根据各组时间线的设备活动区间求并集，再按 5 毫秒切分。两段数据分开计算。页面不包含原始设备或账户标识。</p>
+<p>以下命令用于带原始记录的新实验目录。公开 ZIP 只含脱敏摘要和校验清单。CPU 原始记录请将最后一个参数换成 cpu-graph-115m。</p>
+<code>python -S speedrun_graph.py results --stage graph-115m</code>
+<p>完整 GPU 复核需要数据清单、摘要和 16 份分组记录，共 18 个文件。旧目录缺少清单时可追加 <code>--cells-only</code> 仅检查分组记录，不能据此确认回放或报告提速。单流串行事件总和超出同步墙钟的容差为 0.1 毫秒与窗口时长 0.1% 中的较大值。</p>
+<p>上一轮原始压缩包 SHA-256</p><code id="digest"></code>
+</details>
+</section>
+<noscript>开启 JavaScript 后可切换优化器、查看时间线并读取本地摘要。</noscript>
+</main>
+<footer><a href="MiniMind-115M-Run02-Diagnosis.html">查看 Run 02 耗时拆解 ↗</a><span>MiniMind 115M · 目标节时 89.43%</span><a href="MiniMind-Speedrun-115M-Run02.html">回看 Run 02 计分结果 ↗</a></footer>
+<script id="data" type="application/json">{"run":"51050174136","archive_sha256":"939edb36768eb2c82616b27fe7c88452ca704f786ae61532d034ce395b750724","step":21,"seed":42,"valid_targets":2352,"bin_ns":5000000,"cells":{"fixed-adamw":{"smoke":{"samples":16,"input_forward_backward":302.66602325439453,"clip_optimizer":14.798893988132477},"targets":72213,"positions":163840,"step_ns":537248055,"active_ns":110318758,"uncovered_ns":426929297,"launches":11172,"bins":[626542,1060304,1063715,1086516,1148893,1173364,1080171,1326102,899195,879368,930053,926856,500806,624711,819786,469315,777639,768008,441377,900831,938162,949993,997612,980073,973357,928809,592776,691726,1009580,1003815,1040974,1069706,1082409,1222766,1091560,1242725,963470,1016393,1008807,898861,825697,843891,996614,1004107,988651,975983,716333,672705,843169,832586,500323,871851,1027370,676807,1059690,1054051,1089135,1139782,1191566,1095274,1241251,1229835,1050666,942150,1040680,956614,712775,915624,1025276,1047316,1030887,1017943,1040995,981316,979878,881989,790694,950344,687812,1184750,1078928,1080269,1072358,1065640,1094984,1049412,1226508,948332,1016552,868738,741321,632137,989512,1021190,758002,881193,983945,1019397,999879,1047791,1042764,963111,983783,633825,687561,3930252,4983265,2196603]},"fixed-muon":{"smoke":{"samples":16,"input_forward_backward":243.84820556640625,"clip_optimizer":62.50076961517334},"targets":72213,"positions":163840,"step_ns":575639512,"active_ns":128468382,"uncovered_ns":447171130,"launches":12819,"bins":[654628,1063242,1068198,1092222,1250902,1090894,1079013,1462298,1006404,1039608,1013354,1032137,1018216,1072169,1068730,1010335,1020871,1041962,1003884,1042799,1013474,1024287,693705,1053123,1095559,1066281,1071143,1080207,1195467,1132713,1482413,1054380,1076586,1006873,1060847,1058732,1050530,1034687,1044763,840879,1018346,1025561,1061965,1020226,1014527,1066632,843135,1056008,1072991,1069838,1249275,1080654,1079464,1432635,1034364,1034575,1030217,978363,1072452,1054501,1051620,1062570,1062754,1073043,1042690,1065426,1071333,997080,1089462,632298,1134345,1177027,1082526,1066064,1081475,1084106,1156994,1333475,1021548,1031716,1050502,356525,989807,1071181,1037961,986987,967587,1053064,1060326,1018342,1043649,1059405,1014851,652841,1090362,1617341,1320988,1641785,1662859,1363313,1211275,1516451,1717777,1485329,1249000,1334866,1686500,1617294,1294952,1254997,1587779,1704853,1380493,1090490,1311365,83489]},"grouped-adamw":{"smoke":{"samples":16,"input_forward_backward":289.4390640258789,"clip_optimizer":14.691690027713776},"targets":72213,"positions":87616,"step_ns":502748275,"active_ns":62403174,"uncovered_ns":440345101,"launches":11335,"bins":[253438,416772,419115,416138,429278,479373,433889,350296,339856,341902,346110,353218,351778,350408,347434,352644,343045,346751,349340,355787,356894,357631,360241,358914,489376,478398,477577,472324,541959,474496,441635,424453,445573,451235,455433,454337,445696,454754,432554,444353,456868,426504,433030,400139,375195,407218,410306,476483,645344,653671,643043,636079,637228,657158,611851,753475,614721,626947,612680,612331,622727,627590,613342,614788,609325,610251,535006,526402,562629,592904,590978,597063,759070,738887,742599,736196,800077,830694,823403,694116,645021,483013,216356,578625,374438,660101,678188,695650,693628,685710,724923,698176,692999,600777,467139,468869,664941,465524,3736086,4983296,2676991]},"grouped-muon":{"smoke":{"samples":16,"input_forward_backward":243.04128646850586,"clip_optimizer":62.49049425125122},"targets":72213,"positions":87616,"step_ns":567684200,"active_ns":81005464,"uncovered_ns":486678736,"launches":12982,"bins":[254597,425893,425374,429885,485159,436732,428964,420885,363597,361667,364129,363463,355773,357316,356129,352007,354778,364163,353641,360262,377575,363267,284706,468644,475546,472803,541337,488810,477987,472133,478023,462632,466728,460200,469149,463175,459717,442336,455780,463266,461642,458722,458274,459258,457364,366150,639560,643335,631595,657800,676144,724548,724165,667747,601486,617192,627844,640737,632716,643912,638912,646792,616739,650541,638664,643754,628300,590506,571648,565347,819439,784640,746509,745025,744259,831253,995099,718277,713832,669728,189506,646396,707116,721680,720101,715416,721680,710756,720071,715113,709349,730212,307688,1871661,1641550,1355218,1166941,1597894,1733317,1496374,1288793,1329353,1686723,1649271,1387977,1213270,1527385,1734008,1540101,1261724,1289416,1673528,1579345,258848]}}}</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), data=JSON.parse($("data").textContent);
+const fmt=(x,n=2)=>x.toFixed(n), ms=x=>x/1e6, total=c=>c.smoke.input_forward_backward+c.smoke.clip_optimizer;
+const sign=x=>(x>0?"+":x<0?"−":"")+fmt(Math.abs(x));
+const labels=["固定长度","按长度分组"];
+let pair=[];
+function bar(el,label,value,a,b){
+  const row=document.createElement("div");
+  row.className="barrow";
+  row.innerHTML='<div class="row"><span></span><strong></strong></div><div class="rail"><b></b><i></i></div>';
+  row.querySelector("span").textContent=label;
+  row.querySelector("strong").textContent=value;
+  row.querySelector("b").style.width=a+"%";
+  row.querySelector("i").style.width=b+"%";
+  el.append(row);
+}
+function sample(){
+  const i=Number($("cursor").value);
+  const pct=pair.map(c=>i>=c.bins.length?"已结束":fmt(100*c.bins[i]/Math.min(data.bin_ns,c.step_ns-i*data.bin_ns),1)+"%");
+  document.documentElement.style.setProperty("--x",(i+.5)*100/120+"%");
+  $("sample").textContent=i*5+"–"+(i+1)*5+" ms　固定 "+pct[0]+"　分组 "+pct[1];
+}
+function selectArm(arm){
+  document.querySelectorAll("[data-arm]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.arm===arm));
+  const name=arm==="muon"?"Muon":"AdamW";
+  pair=["fixed","grouped"].map(k=>data.cells[k+"-"+arm]);
+  const [a,b]=pair, diff=total(a)-total(b);
+  $("positions").replaceChildren(); $("times").replaceChildren();
+  pair.forEach((c,i)=>{
+    bar($("positions"),labels[i],c.positions.toLocaleString("en-US"),100*c.positions/a.positions,0);
+    bar($("times"),labels[i],fmt(total(c),3)+" ms",c.smoke.input_forward_backward/3.3,c.smoke.clip_optimizer/3.3);
+    const key=i?"grouped":"fixed";
+    $(key+"Text").textContent="活动 "+fmt(ms(c.active_ns))+" / "+fmt(ms(c.step_ns))+" ms";
+    $(key).replaceChildren();
+    c.bins.forEach((n,j)=>{
+      const t=document.createElement("i");
+      t.style.height=100*n/Math.min(data.bin_ns,c.step_ns-j*data.bin_ns)+"%";
+      $(key).append(t);
+    });
+  });
+  $("gain").textContent=fmt(diff/total(a)*100)+"%";
+  $("ordinary").textContent=name+" 分组后平均每步减少 "+fmt(diff,3)+" 毫秒。其中输入与前后向减少 "+fmt(a.smoke.input_forward_backward-b.smoke.input_forward_backward,3)+" 毫秒。这里衡量的是短窗口耗时。";
+  $("traceTitle").textContent="02　/　第 21 步 · "+name+" 单独跟踪";
+  const busy=a.active_ns-b.active_ns, gap=b.uncovered_ns-a.uncovered_ns;
+  $("busy").textContent=sign(-ms(busy))+" ms";
+  $("gap").textContent=sign(ms(gap))+" ms";
+  $("total").textContent=sign(ms(b.step_ns-a.step_ns))+" ms";
+  $("offset").textContent="这一步里，增加的未覆盖时间抵消了设备活动缩短量的 "+fmt(100*gap/busy)+"%。两种排法分别记录到 "+a.launches.toLocaleString("en-US")+" 和 "+b.launches.toLocaleString("en-US")+" 次主机端 CUDA 启动调用。";
+  sample();
+}
+const modes=[
+ ["A · 复现固定长度 Muon","保留原版模型和逐个微批次送入数据的方式。四次前后向之后，执行一次梯度裁剪和优化器更新。","基准组　/　完整更新耗时"],
+ ["B · 单独检查 RoPE 的影响","初始化后检查位置编码，训练时使用同一批 Transformer 层和输出头。这个对照也包含固定训练路径省掉的少量 Python 分支。","B 对 A　/　移出检查并精简前向路径"],
+ ["C · 每步换数据，保留存储地址","复用输入、标签、有效目标占比和梯度缓冲区。每批的有效标签数量可以不同，因此损失权重也必须每步更新。","C 对 B　/　数据装载和梯度复用的合并效果"],
+ ["D · 单独测量 CUDA Graph 回放","沿用 C 的所有缓冲区，捕获一次更新中的四次前后向。学习率、裁剪、Muon、辅助 AdamW 和梯度清零都留在图外。","D 对 C 看回放效果　·　D 对 A 看整体效果"]
+];
+function selectMode(i){
+  document.querySelectorAll("[data-mode]").forEach(b=>b.setAttribute("aria-pressed",Number(b.dataset.mode)===i));
+  [$("modeTitle").textContent,$("modeText").textContent,$("compare").textContent]=modes[i];
+}
+document.querySelectorAll("[data-arm]").forEach(b=>b.onclick=()=>selectArm(b.dataset.arm));
+document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>selectMode(Number(b.dataset.mode)));
+$("cursor").oninput=sample;
+$("digest").textContent=data.archive_sha256;
+$("load").onchange=async e=>{
+  const file=e.target.files[0];
+  if(!file)return;
+  const dest=$("preview");
+  try{
+    if(file.size>150000)throw Error();
+    const r=JSON.parse(await file.text());
+    if(r.stage==="graph-115m"&&r.verification==="cells_only"&&r.cuda_graph_verified===false){
+      dest.textContent="这份文件只检查了分组记录。请使用完整归档复核 GPU 回放，当前不显示节时。";
+      return;
+    }
+    const errors=[r.max_loss_error,r.max_relative_gradient_error];
+    if(r.status!=="unscored"||!errors.every(x=>Number.isFinite(x)&&x>=0))throw Error();
+    const note="最大 CE 误差 "+errors[0].toExponential(2)+"，最大相对梯度误差 "+errors[1].toExponential(2)+"。";
+    if(r.stage==="cpu-graph-115m"&&r.cuda_graph_verified===false&&r.timings==null&&r.comparisons==null){
+      let fixture="";
+      if(r.cells!==undefined){
+        const arms=["native","hoisted","static"].map(mode=>r.cells[mode]);
+        if(arms.some(c=>!Number.isFinite(c.eval_ce)||c.eval_ce<=0||c.probes!==4)||
+           new Set(arms.map(c=>c.eval_ce)).size!==1||!Number.isSafeInteger(r.full_width.valid_targets))throw Error();
+        fixture="三组验证 CE "+fmt(arms[0].eval_ce,6)+"，全宽检查覆盖 "+r.full_width.valid_targets.toLocaleString("en-US")+" 个目标。";
+      }else if(r.timings!==null||r.comparisons!==null)throw Error();
+      dest.textContent="CPU 数值验收 · "+fixture+note+"没有 CUDA 测量。";
+    }else if(r.stage==="graph-115m"&&r.cuda_graph_verified===true&&r.timings.length===4){
+      const values=r.timings.map(block=>{
+        for(const name of ["native","hoisted","static","graph"]){
+          const {wall_ms:w,input_fwbw_ms:f,clip_step_reset_ms:c}=block[name];
+          if(![w,f,c].every(x=>Number.isFinite(x)&&x>0)||f+c>w+Math.max(0.1/16,0.001*w))throw Error();
+        }
+        const a=block.static.wall_ms, b=block.graph.wall_ms;
+        return 100*(1-b/a);
+      });
+      const sorted=[...values].sort((a,b)=>a-b);
+      const mid=(sorted[1]+sorted[2])/2;
+      if(!Number.isFinite(mid)||Math.abs(mid-r.comparisons.graph_vs_static.median_pct)>1e-6||!Number.isFinite(r.comparisons.graph_vs_static.median_pct))throw Error();
+      dest.textContent="本地 GPU 摘要 · D 相对 C 的四轮整步节时为 "+values.map(x=>sign(x)+"%").join("、")+"，中位数 "+sign(mid)+"%。"+note+"本项不计分。";
+    }else throw Error();
+  }catch{dest.textContent="无法识别该摘要。请选择未经修改的本轮 graph.json 文件。"}
+};
+selectArm("muon");selectMode(3);
+</script>
+</body>
+</html>

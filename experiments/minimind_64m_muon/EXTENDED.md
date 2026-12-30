@@ -14,6 +14,46 @@ Does the time saving survive a wider, equal-budget search on both sides and a la
 
 The median paired saving was 40.72% for training and 43.53% through validation. The winning matrix LRs were the smallest AdamW rate and the largest Muon rate in the first grid. This motivates a fresh comparison. The first run used Transformers 5.6.1. [PR #28](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/pull/28) updated the common dependency to 5.10.1. Compare optimizers within each study and treat differences between studies as descriptive. The original [artifact](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/48928321569/artifacts/16597423744) has SHA-256 `ed97772272dc6fb4550e7f03fbdc95da198d436f44421e50fca84d3a6f298c9a`.
 
+## Extended 64M result
+
+On one RTX 4090, Muon reached **4.264990 nats per valid token** sooner in all four pairs.
+The median paired training time saving was **46.84%**. Including validation it was
+**47.01%**. At the frozen training time of 234.304 seconds the median paired CE
+difference (Muon minus AdamW) was −0.7661. All four crossing intervals were
+disjoint. The predeclared decision was `scale_up`.
+
+| Seed | AdamW seconds (updates) | Muon seconds (updates) | Paired saving |
+| --- | ---: | ---: | ---: |
+| 789 | 227.67 (1,000) | 121.57 (540) | 46.60% |
+| 1011 | 242.33 (1,040) | 129.84 (560) | 46.42% |
+| 1213 | 245.15 (1,060) | 128.92 (560) | 47.41% |
+| 1415 | 243.23 (1,060) | 128.74 (560) | 47.07% |
+
+The winners were AdamW `0.000125` and Muon `0.01`, both inside their grids.
+The median paired reduction in updates was 46.66%. Over the full 1,600 updates,
+the median paired change in time per update was +0.05% for Muon.
+The gain came primarily from reaching the target in fewer updates.
+
+| Target source | Validation CE | AdamW reached | Muon reached | Training time saved |
+| --- | ---: | ---: | ---: | ---: |
+| Original study | 5.378384 | 4/4 | 4/4 | 50.62% |
+| Reference at 400 | 5.318094 | 4/4 | 4/4 | 48.19% |
+| Reference at 1,000 (primary) | 4.264990 | 4/4 | 4/4 | 46.84% |
+| Reference at 1,400 | 4.082009 | 1/4 | 4/4 | Withheld |
+
+At the last target three AdamW traces were right-censored at 1,600 updates.
+All four pairs share the same validation documents. The two studies used
+different hosts and training schedules, so compare optimizers within each study.
+
+[Per-arm measurements](results/64m-49336913046.csv) ·
+[Run 49336913046](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/49336913046) ·
+[Source 86a6712](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/commit/86a671218567c596c2e52bacf428ddb17bfe1095) ·
+[Post-cleanup inventory check](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/49359129596)
+
+The [original archive](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/49336913046/artifacts/16792629515)
+has SHA-256 `2175616084c3f352decb8ab38959d3cf5d82a45d387d219cbd97ca14283a64fa`.
+The CSV preserves its `paired.csv` fields with LF line endings.
+
 ## Fixed design for the extended study
 
 Use the [extended settings](configs/extended.json) over the [base settings](configs/protocol.json). Run all 21 trajectories serially on one RTX 4090 in fresh processes, for 18,440 updates total.

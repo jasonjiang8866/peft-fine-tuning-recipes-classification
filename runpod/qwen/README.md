@@ -31,6 +31,43 @@ Runner interruption can prevent cleanup. Check inventory for the exact
 qwen35-<Actions run ID> and its ownership markers before retrying. Keep the
 worker.json, allocation.json and cleanup.json artifact together.
 
+For new allocations, cleanup checks the run name, repository, source commit,
+image, Pod ID and explicit empty mounts before deletion. If the create response
+was lost, the controller records a uniquely matched ID in `allocation.json`
+before requesting deletion. An unknown ID cannot yield a successful receipt.
+Two consecutive complete inventory reads five seconds apart must show neither
+the run name nor the ID. A reappearance or failed read resets the count.
+After an ambiguous DELETE the controller keeps checking without resending
+the request in that cleanup invocation. Verify `cleanup.json` contains the
+same ID, `absent: true` and `successive_absent_reads: 2`. A missing receipt
+requires inventory reconciliation before another allocation.
+
+## Short 2B weight transfer check
+
+The opt-in `2b-transfer-smoke` scope exercises the endpoint archive with
+one RTX 4090 on reviewed main. It caps the allowance at USD 2 including
+USD 1 for extras, with up to 25 minutes of work and 5 minutes for cleanup.
+The hourly ceiling is USD 2. A smaller allowance can shorten the window.
+The existing manual paid confirmation is required.
+
+Each optimizer runs 12 uninterrupted steps on seed 42 with 256 training
+rows and 128 validation rows. Save the full trainable LoRA and classifier
+weights at the first step reaching two seconds of synchronized training
+and again at step 12. A late or missing crossing fails this diagnostic.
+The worker reloads the final and early snapshots on the same frozen model
+and compares all validation predictions to the first evaluation of each.
+Both arms have `performance_eligible=false`. Use `2b-smoke` separately for
+checkpoint restart checks.
+
+The controller uses the same authenticated result polls as the 200-step
+dual experiment. It verifies the received bytes, then reads every downloaded
+file back from disk. Check all four digests in `weight-downloads.json`
+against the `qwen-endpoint-weights` artifact, both sets of reload predictions
+in `worker.json`, and the cleanup receipt above. Partial weight uploads
+remain useful for diagnostics. Only a complete run passes the check.
+
+## Earlier restart and throughput diagnostics
+
 The first RTX 5090 allocation completed both 12-step AdamW trajectories but
 failed the numerical restart check. The first subsequent logged loss difference
 was at step 8. See [run 44303141495](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/44303141495).
@@ -335,3 +372,45 @@ Download **qwen-optimizer-evidence** from the GPU run as `dual.zip` to reproduce
 ```sh
 python -S runpod/qwen/paired_report.py dual-endpoints dual.zip
 ```
+
+### Independent replication on seeds 59–62
+
+The [seed-42 transfer check](https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/actions/runs/51233425271)
+retrieved four snapshots and reproduced 512 validation predictions on reload.
+That 12-step diagnostic contributes no observations to the optimizer comparison.
+
+The manual `2b-dual-seeds-59-62` scope repeats the seeds 55–58 protocol with four
+new training seeds. It keeps the model, LoRA targets, data, learning rates, timer,
+and 200-step schedule fixed. Seeds 59 and 61 start with Muon, 60 and 62 with
+AdamW. Both optimizers use the same 1,024 validation examples. Test scores
+are secondary and use only the final weights. Keep this batch separate from
+the frozen historical archive. It measures sensitivity to training randomness
+on the existing AG News subsets.
+
+The primary outcome is the mean paired validation weighted F1 difference in
+percentage points (Muon minus AdamW) at the first completed step reaching
+180 seconds. Require four complete pairs. Count the result as favoring Muon
+only if the mean and all four leave-one-seed-out means are positive. Report
+the 200-step comparison separately even if an arm misses the time target.
+Do not tune or replace seeds based on scores.
+
+This scope allows one manually confirmed RTX 4090 on main, up to USD 3 including
+USD 1 reserved for extras. The 85-minute work limit leaves five minutes for
+cleanup. The controller shortens the window when the quote requires it. After
+the speed and resume checks, the work estimate includes eight more validation
+passes (4,220 seconds total at reference speed). There is no automatic retry.
+
+Download both artifacts from the same run. Compare the archive digests printed
+by this command with GitHub's SHA-256 digests.
+
+```bash
+python -S runpod/qwen/paired_report.py dual-replication \
+  qwen-optimizer-evidence.zip qwen-endpoint-weights.zip
+```
+
+The CPU report checks the original data and row fingerprints, prediction metrics,
+step traces, execution order, removal receipt, and every downloaded file against
+the training and transfer manifests. Expect 16 files and 24,576 scored rows
+when all eight timed snapshots precede step 200. A crossing on the final step
+shares one file. A missed crossing has only the final file and no timed score.
+Partial archives are useful for diagnosis and cannot pass the full report.

@@ -10,9 +10,9 @@ import urllib.request
 from datetime import datetime, timezone
 
 if __package__:  # MiniMind imports this provider as a package.
-    from .account_budget import amount, read_account
+    from .account_budget import amount, comparison, read_account, read_legacy
 else:  # Qwen also runs controller.py directly.
-    from account_budget import amount, read_account
+    from account_budget import amount, comparison, read_account, read_legacy
 
 API = "https://api.runpod.io/v2"
 REPOSITORY = "jasonjiang8866/peft-fine-tuning-recipes-classification"
@@ -101,14 +101,26 @@ def identity():
     return run + "-" + attempt
 
 
-def budget(api, reserve=1):
+def budget(api, reserve=1, *, horizon_minutes=60):
+    """Reject disputed snapshots before any paid request. No fallback or second REST read."""
     if not finite(reserve, .01):
         raise ValueError("Invalid budget reserve")
+    if type(horizon_minutes) is not int or not 1 <= horizon_minutes <= 300:
+        raise ValueError("Invalid budget horizon")
+    minutes = max(60, horizon_minutes)
     now = datetime.now(timezone.utc)
-    balance, spend, charged = read_account(api.call, now)
+    current = read_account(api.call, now)
+    balance, spend, charged = current
     required = amount(reserve)
-    if balance < required or charged + spend + required > 500:
+    # Multiply both sides by 60 to avoid rounding a fractional number of hours.
+    if balance < required or (charged + required) * 60 + spend * minutes > 500 * 60:
         raise RuntimeError("Insufficient experiment reserve or $500 monthly budget headroom")
+    legacy, _ = read_legacy(request, api.key, now)
+    if not all(comparison(current, legacy).values()):
+        raise RuntimeError("RunPod account snapshots disagree. Allocation blocked.")
+    if datetime.now(timezone.utc).date() != now.date():
+        raise RuntimeError("UTC billing date changed during budget check")
     return {"reserve_usd": reserve, "monthly_budget_usd": 500, "balance_sufficient": True,
             "month_headroom_sufficient": True, "month_basis": "UTC", "checked_utc": now.isoformat(),
+            "projection_minutes": minutes, "comparison_passed": True,
             "scope": "reported charges; billing may lag; storage/request fees additional"}

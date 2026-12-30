@@ -8,23 +8,33 @@ dependencies in `runpod/requirements.txt`.
 
 ## Account budget preflight
 
-Qwen and the MiniMind 64M optimizer experiment share this preflight.
-The controller reads [balanceAmount](https://docs.runpod.io/api-reference-v2/billing/get-the-account-balance)
+Qwen and both MiniMind sizes use the same admission check. Before creating
+a Pod, the controller reads [balanceAmount](https://docs.runpod.io/api-reference-v2/billing/get-the-account-balance)
 and [daily billing records](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history)
 with `billing:read`. It reads [spendRate.current](https://docs.runpod.io/api-reference-v2/account/get-account-limits)
-with `account:read`. This USD/hour rate includes storage. A numeric zero is valid.
-A missing current rate, a limit alone, a failed read or an inconsistent billing
-response blocks allocation. There is no legacy fallback.
+with `account:read`. A numeric zero is valid. A limit alone cannot supply the rate.
 
-The balance must cover the reserve. The US$500 monthly check adds the absolute
-daily charges since UTC month start, current spend for one hour
-and the reserve. Billing can lag. All project limits still apply.
+The balance must cover the experiment reserve. The monthly total includes
+absolute daily charges since UTC month start, the reserve, and projected
+spending at the existing account rate. The projection covers at least one
+hour and the full allowed duration including cleanup. MiniMind uses the
+requested time limit. Qwen uses the maximum for the selected scope (30, 90
+or 110 minutes) because the final rate may allow a longer run than the initial
+quote. Totals above US$500 block admission. Billing can lag and concurrent
+account activity may change the available headroom.
 
-After review, the manual [account check](../.github/workflows/runpod-budget-check.yml)
-on `main` checks the repository secret without renting compute. Select
-`compare_legacy` while GraphQL is available to compare both APIs with the same
-key. Any difference in balance, hourly rate or conservative monthly charges
-fails the comparison. Investigate differences before paid use.
+If those checks pass, the controller queries GraphQL once with the same key
+and UTC cutoff. The balance, hourly rate and conservative monthly charges
+must exactly match the same REST snapshot that passed the cap. An unavailable
+API, invalid response, changed UTC date or any disagreement blocks admission,
+even when both totals fit below the cap. This also applies to MiniMind's
+read-only preflight. If GraphQL retires, paid runs remain blocked pending
+a reviewed replacement. No switch on a paid workflow disables the comparison.
+
+The manual [account check](../.github/workflows/runpod-budget-check.yml)
+on `main` never creates resources. Its default mode checks REST readability
+alone. Enable `compare_legacy` to diagnose disagreements. Neither mode
+authorizes a future allocation.
 
 On a monthly mismatch, the manual check reuses the validated REST response and
 prints only boolean flags. `rest_covers_legacy` reports whether the REST budget

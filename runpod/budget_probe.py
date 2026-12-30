@@ -5,37 +5,12 @@ import os
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
-from http.client import HTTPException
 
-from runpod.qwen.account_budget import BudgetReadError, amount, read_account
+from runpod.qwen.account_budget import BudgetReadError, amount, comparison, read_account, read_legacy
 from runpod.qwen.provider import Runpod, request
 
 # Same scale as the REST records-vs-total check. Only classifies a discrepancy.
 _ROUNDOFF = Decimal("1e-9")
-
-
-def _legacy(api, now):
-    # This isolated query can be retired after the side-by-side check.
-    body = {
-        "query": (
-            "query BudgetComparison($start: DateTime!, $end: DateTime!) { "
-            "myself { clientBalance currentSpendPerHr "
-            "dailyCharges(startDate: $start, endDate: $end) { amount updatedAt } } }"
-        ),
-        "variables": {
-            "start": now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat(),
-            "end": now.isoformat(),
-        },
-    }
-    result = request("https://api.runpod.io/graphql", token=api.key, method="POST", body=body)
-    if not isinstance(result, dict) or result.get("errors"):
-        raise ValueError
-    user = result["data"]["myself"]
-    charges = user["dailyCharges"]
-    if not isinstance(charges, list):
-        raise TypeError
-    charged = sum((abs(amount(row["amount"], signed=True)) for row in charges), Decimal(0))
-    return amount(user["clientBalance"]), amount(user["currentSpendPerHr"]), charged, charges
 
 
 def _utc_date(value):
@@ -100,24 +75,12 @@ def probe(api, *, compare_legacy=False):
     report = {"rest_v2_readable": True}
     if compare_legacy:
         try:
-            old = _legacy(api, now)
-        except (
-            KeyError,
-            TypeError,
-            ValueError,
-            ArithmeticError,
-            RuntimeError,
-            HTTPException,
-            OSError,
-        ):
+            old, rows = read_legacy(request, api.key, now)
+        except BudgetReadError:
             return {**report, "legacy_readable": False}
-        report.update(
-            balance_matches=current[0] == old[0],
-            hourly_spend_matches=current[1] == old[1],
-            monthly_charges_match=current[2] == old[2],
-        )
+        report.update(comparison(current, old))
         if not report["monthly_charges_match"]:
-            report.update(_diagnose(history, current[2], old[2], old[3], now.date()))
+            report.update(_diagnose(history, current[2], old[2], rows, now.date()))
     return report
 
 

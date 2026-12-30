@@ -1,0 +1,22 @@
+{
+  "study": "minimind-fixed-512-v1",
+  "target_ce": 4.264989807875573,
+  "minimum_median_pct": 15,
+  "matrix_lr": {"adamw": 0.000125, "muon": 0.01},
+  "protocols": {
+    "64M": "592f886859ebac85250a7d3b1d4085757e4faeced7d76936d87bcfbbf8287309",
+    "115M": "b15b56a0a8911b7237f6a1b52a928e1f7800a5ae3dc26b4306587a56c2f8e7ac"
+  },
+  "manifest_sha256": {
+    "official": "5edc8c0a4a356f6514fef9f815b91918fbae8840acb0358e61e351a41b172725",
+    "fixture": "c4d5c0372a5e84239af5e0e11d71f2fbc172520540504802523d7e6cd4b4a3dd"
+  },
+  "blocks": [
+    [1617, "ABDC", "277fe3cb560a58a27debcd733c2e8d97d003540fa1ee531fb70d32e518696ded"],
+    [1819, "BCAD", "f329bdaeccdcbb2b1be3505103346ccae5b5ca0aebd7ea6f7a0bbd3d97512209"],
+    [2021, "CDBA", "43caec260366ce53b1ff3c38da02cdab2edd9d243aba68e1def8fa08008ca249"],
+    [2223, "DACB", "33d21762d523179d505d83ddf22eb4e0171b08048b0bb69c979e2fd4e5711a1c"]
+  ],
+  "cpu": [42, "ABDC", "09c5e089007c10ef7e8845ce0ab913d45c8709b28a0bb6ae4a4d57f09704c4cf"],
+  "pilot": [42, "ABDC", "e56842b8b245ab3ed276d772d935ab5d49f9c36a0264bfeb88b4ab2ed1e34ade"]
+}

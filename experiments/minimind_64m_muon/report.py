@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from statistics import median
 
-from protocol import P, STUDIES, fingerprint
+from protocol import P, STUDIES, check_parameters, fingerprint
 
 ARMS = ("adamw", "muon")
 
@@ -90,6 +90,7 @@ def screen_name(arm, rate):
 
 
 def check_protocol(meta, config, split):
+    check_parameters(meta["parameters"], config)
     settings = meta["optimizer_settings"]
     if (len(settings) != 2 or [group["lr"] for group in settings] != [meta["matrix_lr"], config["aux_lr"]]
             or any(group["weight_decay"] != config["weight_decay"] for group in settings)
@@ -204,7 +205,7 @@ def summarize(root, config=P):
         if min(values) > 0 and effect >= config["minimum_saving_pct"] and delta <= 0:
             decision = "scale_up"
         elif (min(values) >= 0 or max(values) <= 0) and effect <= 5:
-            decision = "stop_at_64m"
+            decision = "stop_at_115m" if config.get("num_hidden_layers") == 15 else "stop_at_64m"
     result = dict(primary_loss=target, pairs=pairs, median_saving_pct=effect, median_common_time_ce_delta=delta,
                   decision=decision)
     if "prior_target" in config:

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>换个种子，还会错吗？ · Qwen3.5-2B 逐样本分析</title>
+<style>
+:root{--ink:#132d41;--text:#415b6b;--teal:#00796e;--rust:#b54a27;--grey:#526985;--line:#dce5e9;--paper:#f5f7f8;--soft:#e5f4f0}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:12px}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.68 "Inter","Segoe UI",Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+main,header,footer{width:min(1136px,94%);margin:auto}nav,nav div,.line,.legend,.pages{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+nav{padding:21px 0;font-size:14px}nav div{gap:20px}a{color:var(--teal);text-decoration:none}a:hover{text-decoration:underline}
+.lab,.kicker{font:bold 12px/1.6 ui-monospace,Consolas,monospace;letter-spacing:1.35px}.lab{display:flex;gap:11px;align-items:center}.lab:before{content:"";background:var(--teal);width:11px;height:11px;box-shadow:4px -4px #9fdbce}
+.hero{background:#102d40;color:#fff;border-radius:18px;overflow:hidden;display:grid;grid-template-columns:1.52fr 1fr;gap:40px;padding:42px 44px;align-items:center}
+.hero .kicker{color:#8bdfcd}.hero p{color:#d8e6ed;max-width:36em;margin-bottom:0}.hero strong{color:#fff}.hero h1{font-size:clamp(29px,3.65vw,49px);line-height:1.3;margin:11px 0 15px;letter-spacing:-1.6px}
+.hero .split{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 0;border-bottom:1px solid #345062;font-size:14px;color:#d5e2ec}
+.hero .split b{color:#fff;font-size:29px;line-height:1.45;white-space:nowrap}.hero .split:last-child{border:0}.hero .split em{font-size:13px;font-style:normal;color:#bcd4df;font-weight:normal}.hero .split b.accent{color:#85e0d1}
+section{background:white;border:1px solid var(--line);border-radius:15px;padding:30px 34px;margin:18px 0}.cap{display:flex;gap:12px;align-items:baseline;margin-bottom:12px}.cap small{color:var(--teal);font:bold 15px ui-monospace,monospace}
+h2,h3,p{margin:0}h2{font-size:clamp(21px,2.2vw,27px);line-height:1.48;letter-spacing:-.4px}h3{font-size:17px;line-height:1.5;margin:15px 0 6px}p{color:var(--text);margin:7px 0 13px}strong{color:var(--ink)}.sub,figcaption,.note,footer{color:var(--text);font-size:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:30px;align-items:center}.grid>*{min-width:0}.aligned{align-items:start}
+svg{display:block;width:100%;height:auto;font-variant-numeric:tabular-nums}figure{margin:4px 0}figcaption{line-height:1.62;margin:5px 0}
+.callout{border-left:3px solid var(--teal);padding:13px 17px;background:#eef7f5;border-radius:0 7px 7px 0;line-height:1.7;font-size:15px;margin:15px 0 0;color:#274d50}.callout.warm{border-color:var(--rust);background:#fdf4ef;color:#754029}
+.pos{color:var(--teal)}.neg{color:var(--rust)}.scroll{overflow-x:auto;margin:14px 0 10px}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap;line-height:1.55;text-align:right}
+th,td{padding:10px 12px;border-bottom:1px solid #e6edef}th{background:#f2f6f7;color:#415c6c;font-weight:600;font-size:13px}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:white;font-weight:600}th:first-child{background:#f2f6f7}td:first-child{color:var(--ink)}
+.legend{justify-content:flex-start;font-size:13px;color:var(--text);gap:16px}.key{display:inline-flex;gap:5px;align-items:center}.sw{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--grey)}.sw.up{background:var(--teal)}.sw.down{background:var(--rust)}
+.bar{display:flex;height:12px;gap:2px;overflow:hidden;border-radius:4px;margin:15px 0 8px}.bar>*{flex-basis:0;background:var(--grey)}.bar .up{background:var(--teal)}.bar .down{background:var(--rust)}
+details{margin:14px 0 0;border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer;color:var(--teal);font-weight:600;font-size:15px}details p{font-size:14px}
+button,select,input{font:inherit;font-size:14px;line-height:1.4;color:var(--ink);padding:9px 12px;border:1px solid #becdd4;border-radius:7px;background:white;max-width:100%;cursor:pointer}input{cursor:text}button:hover:not(:disabled),select:hover{background:#edf7f4;border-color:#68aca4}button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #d29b48;outline-offset:2px}
+.btn,button.btn{background:var(--teal);color:white;border-color:var(--teal);font-weight:600}button.btn:hover:not(:disabled){background:#07584e}
+.filters{display:grid;grid-template-columns:1.5fr 1fr 1.4fr 1.2fr 1fr;gap:10px;margin:16px 0}.filters label{display:grid;gap:4px;font-size:13px;min-width:0;color:var(--text)}
+.filters select,.filters input{width:100%;height:41px}.pages{font-size:14px;gap:9px}.pages button{font-size:13px;padding:6px 12px}#sampleRows button{border:0;color:var(--teal);padding:1px 3px;text-decoration:underline;text-underline-offset:3px;background:transparent;font-size:14px}#sampleRows td{padding:7px 12px}#sampleRows tr.active td{background:#edf7f5}
+#detail{padding:16px 18px 12px;border:1px solid var(--line);border-radius:10px;margin:15px 0;background:#fafcfc}
+#detail .scroll{margin:7px 0}#detail th,#detail td{padding:5px 8px;text-align:center;font-size:13px}#detail tr>*:first-child{text-align:left;background:#fafcfc}
+#detail td.ok{color:#02675e;background:#d9f2eb}#detail td.miss{color:#923914;background:#fff0e8}#detail p{margin:4px 0;font-size:13px}#heat [data-a]{cursor:pointer}#heat [data-a]:hover rect{stroke:#0c3144;stroke-width:2px}#heat text{pointer-events:none}
+#chip{color:var(--teal);font-size:14px;font-weight:600}#chip:empty{display:none}code{font:13px/1.4 ui-monospace,monospace;overflow-wrap:anywhere}
+footer{padding:5px 6px 32px}footer p{margin:3px 0;font-size:13px}.muted{color:#5b7485}
+@media(max-width:950px){.grid,.hero{grid-template-columns:1fr;gap:13px}.hero{padding:30px}.hero-data{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.hero .split{display:block;border:none}.hero .split b{display:block}section{padding:25px}figure{max-width:675px;margin:5px auto;width:100%}.filters{grid-template-columns:1fr 1fr 1fr}.lab{font-size:11px}}
+@media(max-width:610px){body{font-size:15px}.hero{padding:23px 18px 15px;gap:12px}.hero p{font-size:14px}.hero .split{font-size:12px;line-height:1.5}.hero .split b{font-size:21px}.hero .split em{display:block;font-size:11px}.hero h1{letter-spacing:-.8px}.hero-data{gap:5px}nav{padding:15px 3px;font-size:13px;gap:7px}nav div{gap:14px}.cap{gap:7px}.cap small{font-size:13px}section{padding:20px 14px;margin:13px 0}.callout{padding:11px 12px;font-size:14px}th,td{padding:9px 10px}.filters{grid-template-columns:1fr 1fr}#detail{padding:11px}button,select,input{padding:8px 6px}.legend{gap:9px;font-size:12px}.sub,figcaption,footer,.note{font-size:13px}.kicker{font-size:10px}.hero-data .split:first-child b em{display:block}#sampleRows td{padding:7px}.scroll{background:linear-gradient(90deg,#fff0,#fff)}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{body{font-size:12px;background:white}header,main,footer{width:100%}section{padding:15px 0;border:none}.hero{print-color-adjust:exact}.grid{display:block}figure{max-width:490px;break-inside:avoid}nav,#inspect,.pages{display:none}table,th{font-size:10px}th,td{padding:5px}details{display:none}h2{break-after:avoid}.scroll{overflow:visible}}
+</style>
+</head>
+<body>
+<header>
+<nav><span class="lab">QWEN3.5-2B &nbsp; / &nbsp; AG NEWS</span>
+<div><a href="#stability">错误分布</a><a href="#classes">类别</a><a href="#intervals">不确定性</a><a href="#inspect">逐条查看 ↓</a></div></nav>
+<div class="hero">
+<div><div class="kicker">PR #31 &nbsp; / &nbsp; 固定 200 步 &nbsp; / &nbsp; 测试集</div>
+<h1>换个种子，还会错吗？</h1>
+<p>同一批 1,024 条新闻，AdamW 和 Muon 各预测 17 次。<strong>258 条</strong>至少出现一次正误变化，其中 <strong>121 条</strong>既被 Muon 修正过，也被它判错过。整体准确率小幅上升，联合重采样区间仍跨过零。</p></div>
+<div class="hero-data">
+<div class="split">净增正确预测<b class="accent">+75 <em>次 / 17,408 对</em></b></div>
+<div class="split">Accuracy 差值<b>+0.431 <em>个百分点</em></b></div>
+<div class="split">加权 F1 差值<b>+0.426 <em>个百分点</em></b></div>
+</div></div>
+</header>
+<main>
+<section id="stability">
+<div class="cap"><small>01</small><h2>721 条始终正确，32 条始终错误</h2></div>
+<p>两种优化器合计每条预测 34 次。其余 271 条至少对过一次也错过一次，其中 13 条的正误随种子变化，但同一种子下两种优化器的正误始终一致。</p>
+<div class="grid">
+<figure id="heat">$test_heatmap
+<div class="legend"><span class="key"><i class="sw up"></i>Muon 错得少 · 135</span><span class="key"><i class="sw"></i>错次相同 · 793</span><span class="key"><i class="sw down"></i>Muon 错得多 · 96</span></div>
+<figcaption>颜色越深，样本越多。点击有数字的格子可查看原始行号和逐种子预测。</figcaption>
+</figure>
+<div><figure>$test_frequency</figure>
+$stability
+<p class="sub">从 17 个种子中任选两个不同种子，检查同一条新闻在两次预测中是否一次正确、一次错误。Muon 的平均变化率低 0.896 个百分点。固定这组种子、仅重抽样本的 95% 区间为 $change_interval 个百分点。</p>
+</div></div>
+<details><summary>只比较同一训练批次的种子，结果如何？</summary>
+<p>17 个种子可组成 136 种不同的两两组合。只看来自相同训练批次的 21 种组合，Muon 的正误变化率仍低 0.846 个百分点。分开看 5 个批次，4 个批次较低、1 个持平。该比较减少了不同训练代码及运行条件的影响。</p>
+$batches
+<p>每个组合等权，各组合可能共享种子。区间仅重抽样本，差值和区间单位均为百分点。各批次只包含 3 或 4 个种子，无法据此判断新批次的结果。</p></details>
+<div class="callout"><strong>全错样本也有两种情况。</strong>32 条中，29 条的 34 次预测都指向同一个错误类别，另外 3 条出现过两种错判。按真实类别分，World 有 16 条，Business 有 12 条，Sci/Tech 有 4 条，Sports 为 0 条。仅凭预测无法判断标签是否有误。<a href="#inspect" id="persistentLink">查看这 32 条 →</a></div>
+</section>
+<section id="classes">
+<div class="cap"><small>02</small><h2>Sci/Tech 多判对 83 次，Business 少判对 34 次</h2></div>
+<p>每个样本和种子的组合计一对。AdamW 错、Muon 对记为修正，反向记为退化。双方都错了 1,588 次，其中 64 次错成不同类别，这些都不改变准确率。</p>
+<div class="grid">
+<figure>$test_events</figure>
+<div>
+<h3>451 次修正和 376 次退化，涉及多少条新闻？</h3>
+<p>207 条出现过修正，172 条出现过退化。两者重叠 121 条，去重后共有 258 条。只发生修正的有 86 条，只发生退化的有 51 条。</p>
+<div class="bar" aria-label="86 条仅修正，121 条有双向变化，51 条仅退化"><i class="up" style="flex-grow:86"></i><i style="flex-grow:121"></i><i class="down" style="flex-grow:51"></i></div>
+<div class="legend"><span class="key"><i class="sw up"></i>仅修正 86</span><span class="key"><i class="sw"></i>双向 121</span><span class="key"><i class="sw down"></i>仅退化 51</span></div>
+<p class="sub">仅单向变化的样本合计净增 59 次正确预测，双向变化的样本净增 16 次。<a id="mixedLink" href="#inspect">查看双向样本 →</a></p>
+</div></div>
+$test_table
+<div class="note">“有变化”“双向”“全错”均按独立样本计。Δ 表示 Muon 减 AdamW，单位为百分点。表格可横向滑动。</div>
+<div class="callout warm"><strong>为什么 Business 的召回率下降，F1 却上升？</strong>真实 Business 的漏判从 699 次升至 733 次，召回率下降 0.797 个百分点。与此同时，其他类别被误报为 Business 的次数从 665 降至 587，平均精确率上升 1.516 个百分点。按种子分别计算再取平均，Business F1 上升 0.300 个百分点。</div>
+<div class="grid">
+<div><h3>两类之间的误判变化并不对称</h3>
+<p>Sci/Tech 被判成 Business 的次数由 380 降至 317，减少的 63 次占 Business 误报净减少量的 81%。反方向上，Business 被判成 Sci/Tech 的次数从 596 增至 610。</p>
+<p>把各类净增正确次数除以 17,408，Sci/Tech 贡献 +0.477 个百分点，Business 贡献 −0.195 个百分点。World 与 Sports 合计贡献 +0.149 个百分点。</p>
+<p class="sub">Sci/Tech 召回率在 12 对种子上提高，Business 在 11 对上下降。分类别区间未经多重比较校正，属于探索性结果。</p></div>
+<figure>$test_classes</figure></div>
+</section>
+<section id="intervals">
+<div class="cap"><small>03</small><h2>同时考虑样本和种子，整体优势仍不确定</h2></div>
+<div class="grid">
+<div>$scoring
+<p class="sub">Accuracy 直接由净增正确次数计算。F1 需要先算每个种子的四类混淆矩阵。加权 F1 按真实类别样本量加权，宏 F1 让每类权重相等。三项均按种子等权平均。</p></div>
+<figure>$test_overall</figure>
+</div>
+<div class="grid">
+<div>$sensitivity</div>
+<div><h3>为什么联合区间更宽？</h3>
+<p>只重抽样本时，种子组合固定。只重抽种子时，新闻集合固定。两个单独的分析都给出正的下界，同时改变两者时，区间涵盖零。这里以联合区间为主。</p>
+<p class="sub">逐个删除的范围体现单个种子或批次的影响，不能用作置信区间。17 对种子来自 5 个批次，规模依次为 3、3、3、4、4。</p></div></div>
+</section>
+<section id="protocols">
+<div class="cap"><small>04</small><h2>验证集和测试集分开看</h2></div>
+<div class="grid">
+<figure>$paired_seeds</figure>
+<div><p>固定 200 步时，验证集有 499 次修正、378 次退化，共 13 条始终判错。加权 F1 在验证集上赢了 12 对，在测试集上赢了 11 对。</p><p>有 7 个种子的加权 F1 差值在两个数据集上符号相反。例如种子 58 在验证集为 +2.680，在测试集为 −0.555 个百分点。接近零的差值也可能换符号。</p>
+<p class="sub">180 秒快照只记录了验证集。另一次独立限时训练有自己的配对与步数，所有结果分别展示。</p></div></div>
+$protocols
+<details><summary>展开 200 步验证集的类别、频率和区间</summary>
+$validation_table
+<div class="grid"><figure>$validation_heatmap</figure><figure>$validation_frequency</figure></div>
+<div class="grid"><figure>$validation_events</figure><figure>$validation_classes</figure></div>
+<div class="grid"><figure>$validation_overall</figure><p>验证集每类 256 条，类别权重相同，加权 F1 与宏 F1 一致。测试集各类的样本量有差异。</p></div></details>
+</section>
+<section id="inspect">
+<div class="cap"><small>05</small><h2>按样本查看每一个种子的预测</h2></div>
+<p class="sub">默认展示测试集中 34 次全部判错的样本。切换条件后，可检索五组结果中的每一条新闻。点击行号展开种子序列。输入只在本页处理。</p>
+<noscript>启用 JavaScript 即可筛选。所有记录也保存在随附的 samples.csv 中。</noscript>
+<div class="filters">
+<label>训练条件与数据集<select id="ep"></select></label>
+<label>真实类别<select id="cls"><option value="">全部类别</option><option value="0">World</option><option value="1">Sports</option><option value="2">Business</option><option value="3">Sci/Tech</option></select></label>
+<label>正误变化<select id="kind">
+<option value="all">全部样本</option><option value="hard" selected>双方全错</option><option value="same">双方全错且错成同类</option><option value="easy">双方全对</option><option value="either">发生过正误变化</option><option value="both">修正、退化都出现过</option><option value="fix">仅有修正</option><option value="reg">仅有退化</option><option value="better">Muon 错得少</option><option value="worse">Muon 错得多</option><option value="tie">错误次数相同</option>
+</select></label>
+<label>排序<select id="order"><option value="id">行号从小到大</option><option value="plus">净增从高到低</option><option value="minus">净增从低到高</option><option value="churn">正误变化次数</option><option value="errors">合计错误次数</option></select></label>
+<label>精确行号<input type="text" id="id" inputmode="numeric" placeholder="输入 ID" autocomplete="off"></label>
+</div>
+<div class="line"><div class="pages"><span id="count" aria-live="polite"></span><span id="chip"></span></div><div class="pages"><button id="reset">重置条件</button><button class="btn" id="export">导出筛选 CSV ↓</button></div></div>
+<div id="detail"></div>
+<div class="scroll"><table id="sampleRows">
+<thead><tr><th>行号</th><th>真实类别</th><th>AdamW 错</th><th>Muon 错</th><th>修正</th><th>退化</th><th>净增</th><th>净增 95% 区间</th></tr></thead>
+<tbody id="bodyRows"></tbody></table></div>
+<div class="pages"><span class="muted" id="range"></span><div class="pages"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div></div>
+<p class="sub">逐条区间以该新闻为条件，按原批次成对重抽种子，列出净增正确次数的精确离散分位数。没有观察到变化的样本可能得到 [0, 0]，这无法保证未来种子仍如此。每条区间仅供检查，未做多重校正。</p>
+</section>
+<section>
+<div class="cap"><small>06</small><h2>复核口径与边界</h2></div>
+<p><strong>数据范围。</strong>共 94,208 条按位置对齐的冻结预测。每个数据集各 1,024 条，验证集行号来自 AG News 训练集，测试集行号来自官方测试集。行号需和数据集一起使用。同一批新闻在多个训练条件下重复出现。</p>
+<p><strong>成对估计。</strong>每个结果单独进行 $draws 次重采样，随机种子为 $seed。在真实类别内有放回重抽样本，同一份样本权重用于所有种子和两个优化器。在原训练批次内有放回重抽种子对，保持各批次大小。每次重建每个种子和优化器的混淆矩阵再计算指标，报告配对均值差的 2.5% 和 97.5% 分位数。</p>
+<p><strong>种子稳定性。</strong>在 S 个种子中，若一条新闻错 k 次，从不同种子中取两次时正误不同的概率为 2k(S−k) / [S(S−1)]。对样本求平均后给出变化率。换种子后仍然判错也属于正误一致。该指标的区间固定种子集合、只重抽行。</p>
+<p><strong>解释范围。</strong>全部结果都是历史回看，条件为现有类别占比及训练批次。测试子集曾反复使用，不能当作新的独立确认集。本次没有选择学习率、阈值、种子或检查点，也没有改变原实验决策。</p>
+</section>
+</main>
+<footer>
+<p>数据来源　<a href="https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/pull/31">PR #31</a>　·　<a href="https://github.com/jasonjiang8866/peft-fine-tuning-recipes-classification/blob/$source/runpod/qwen/history/predictions.json">冻结预测</a>　·　Qwen3.5-2B　/　AG News　/　2026-12-15</p>
+<p>提交　<code>$source</code></p><p>SHA-256　<code>$sha</code></p>
+</footer>
+<script type="application/json" id="records">$row_data</script>
+<script>$script</script>
+</body>
+</html>

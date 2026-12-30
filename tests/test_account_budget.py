@@ -36,6 +36,13 @@ def responses(balance=9.25, current=0, first=0, second=0):
     ]
 
 
+def legacy_response(balance=9.25, current=0, charges=()):
+    return {"data": {"myself": {
+        "clientBalance": balance, "currentSpendPerHr": current,
+        "dailyCharges": [{"amount": value} for value in charges],
+    }}}
+
+
 class AccountBudgetTests(unittest.TestCase):
     def mismatch(self, fixture, rows):
         api = Mock(key="probe-secret")
@@ -104,17 +111,76 @@ class AccountBudgetTests(unittest.TestCase):
                 self.assertFalse(report["rest_covers_legacy"])
                 self.assertNotIn("closed_days_match", report)
 
-    def check(self, replies, **kwargs):
-        api = Mock()
+    def check(self, replies, *, legacy=None, **kwargs):
+        api = Mock(key="fake-key")
         api.call.side_effect = replies
-        with patch.object(gate, "datetime") as clock:
+        if legacy is None and all(isinstance(reply, dict) for reply in replies):
+            legacy = legacy_response(
+                replies[0]["balanceAmount"],
+                (replies[1].get("spendRate") or {}).get("current"),
+                [row.get("totalAmount") for row in replies[2].get("records", [])],
+            )
+        with (patch.object(gate, "datetime") as clock,
+              patch.object(gate, "request", return_value=legacy)):
             clock.now.return_value = NOW
             return gate.budget(api, **kwargs)
 
-    def test_zero_is_real_and_only_gets_are_used(self):
+    def test_disputed_bill_blocks_real_admission_even_if_both_totals_fit(self):
+        for rest, old in ((497, 499), (1, 2), (2, 1), (1, 1.0000000001)):
+            with self.subTest(rest=rest, old=old), self.assertRaisesRegex(RuntimeError, "disagree"):
+                self.check(responses(first=rest), legacy=legacy_response(charges=[-old]), reserve=3)
+        for old in (legacy_response(balance=9), legacy_response(current=0.01)):
+            with self.assertRaisesRegex(RuntimeError, "disagree"):
+                self.check(responses(), legacy=old)
+
+    def test_no_legacy_fallback_or_account_values_in_errors(self):
+        for bad in (
+            {}, {"error": "sensitive"}, {"errors": ["sensitive"], **legacy_response()},
+            {"data": {"myself": {"dailyCharges": []}}},
+            legacy_response(balance=True), legacy_response(current=None),
+            legacy_response(charges=[False]), legacy_response(charges=[float("nan")]),
+            legacy_response(charges=["sensitive"]), legacy_response(charges=[float("inf")]),
+            {"pagination": {"hasNextPage": True}, **legacy_response()},
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(RuntimeError, "legacy") as exc:
+                self.check(responses(), legacy=bad)
+            self.assertNotIn("sensitive", str(exc.exception))
+        api = Mock(key="fake-key")
+        api.call.side_effect = responses()
+        with (patch.object(gate, "datetime") as clock,
+              patch.object(gate, "request", side_effect=TimeoutError("sensitive")),
+              self.assertRaisesRegex(RuntimeError, "legacy") as error):
+            clock.now.return_value = NOW
+            gate.budget(api)
+        self.assertNotIn("sensitive", str(error.exception))
+        self.assertEqual(api.call.call_count, 3)
+
+    def test_projection_covers_full_duration_with_one_hour_minimum(self):
+        for minutes, ceiling in ((30, 496), (60, 496), (90, 495.5), (300, 492)):
+            with self.subTest(minutes=minutes):
+                self.check(responses(first=ceiling, current=1), reserve=3, horizon_minutes=minutes)
+                with self.assertRaisesRegex(RuntimeError, "headroom"):
+                    self.check(responses(first=ceiling + 0.000001, current=1),
+                               reserve=3, horizon_minutes=minutes)
+        for bad in (True, 0, -1, "60", 1.5, 301):
+            with self.assertRaises(ValueError):
+                self.check(responses(), horizon_minutes=bad)
+
+    def test_utc_day_change_during_admission_blocks(self):
+        api = Mock(key="fake-key")
+        api.call.side_effect = responses()
+        with (patch.object(gate, "datetime") as clock,
+              patch.object(gate, "request", return_value=legacy_response()),
+              self.assertRaisesRegex(RuntimeError, "UTC")):
+            clock.now.side_effect = [NOW, NOW.replace(day=3)]
+            gate.budget(api)
+
+    def test_zero_spend_and_exactly_one_snapshot_per_api(self):
         with (
             patch.dict(os.environ, {"RUNPOD_API_KEY": "private-key"}),
-            patch.object(gate, "request", side_effect=responses(first=499)) as request,
+            patch.object(gate, "request", side_effect=[
+                *responses(first=499), legacy_response(charges=[-499])
+            ]) as request,
             patch.object(gate, "datetime") as clock,
         ):
             clock.now.return_value = NOW
@@ -128,12 +194,18 @@ class AccountBudgetTests(unittest.TestCase):
                 "https://api.runpod.io/v2/billing/balance",
                 "https://api.runpod.io/v2/account/limits",
                 "https://api.runpod.io/v2/billing?bucketSize=day&lastN=2",
+                "https://api.runpod.io/graphql",
             ],
         )
-        for call in request.call_args_list:
+        for call in request.call_args_list[:-1]:
             self.assertEqual(call.kwargs["method"], "GET")
             self.assertEqual(call.kwargs["token"], "private-key")
             self.assertIsNone(call.kwargs["body"])
+        comparison = request.call_args.kwargs
+        self.assertEqual(comparison["method"], "POST")
+        self.assertEqual(comparison["token"], "private-key")
+        self.assertNotIn("mutation", comparison["body"]["query"].lower())
+        self.assertEqual(comparison["body"]["variables"]["end"], NOW.isoformat())
 
     def test_missing_or_invalid_spend_never_falls_back_to_limit(self):
         for bad in (

@@ -5,27 +5,41 @@ import json
 import re
 from threading import Lock
 
-from profiles import DUAL, TWO_B_SEEDS
+from profiles import DUAL, WEIGHT_SCOPES, profile
 
 # The pinned 2B recipe has 49 trainable tensors (under 6 MiB in FP32).
 # Leave room for the evidence JSON in the existing 20 MB response limit.
 MAX_WEIGHT_BYTES = 8 * 1024**2
 
 
-def declared_weights(files):
+def declared_weights(files, scope=DUAL):
+    if scope not in WEIGHT_SCOPES:
+        raise ValueError("Unexpected snapshot scope")
+    cfg = profile("performance", scope)
     weights = {}
-    for seed in TWO_B_SEEDS[DUAL]:
+    for seed in cfg["seeds"]:
         for mode in ("adamw", "muon"):
             arm = f"{mode}-{seed}"
             result = files.get(f"performance/{arm}/result.json")
             if result is None:
                 continue
             for step, digest in json.loads(result["text"])["snapshot_sha256"].items():
-                if (not re.fullmatch(r"[1-9][0-9]{0,2}", step) or int(step) > 200
+                if (not re.fullmatch(r"[1-9][0-9]{0,2}", step) or int(step) > cfg["max_steps"]
                         or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
                     raise ValueError("Invalid endpoint weight manifest")
                 weights[f"{arm}/step-{step}.safetensors"] = digest
     return weights
+
+
+def verify_downloads(directory, expected):
+    """Read back the files the runner is about to archive."""
+    paths = {p.relative_to(directory).as_posix() for p in directory.rglob("*.safetensors")}
+    if not expected or paths != set(expected):
+        raise ValueError("Incomplete or unexpected endpoint weight files")
+    for name, digest in expected.items():
+        with (directory / name).open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValueError(f"Downloaded weight checksum mismatch for {name}")
 
 
 class SnapshotFrames:

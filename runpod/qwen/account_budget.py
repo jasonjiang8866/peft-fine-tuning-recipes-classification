@@ -1,4 +1,4 @@
-"""Read the REST v2 account snapshot on the controller. Never log its values."""
+"""Validate the two independently reported account snapshots on the controller. Never log its values."""
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -96,3 +96,36 @@ def read_account(get, now):
     except (KeyError, TypeError, ValueError, ArithmeticError, RuntimeError, HTTPException, OSError):
         raise BudgetReadError(f"RunPod budget unavailable at {stage}") from None
     return balance, spend, charged
+
+
+def read_legacy(request, key, now):
+    """Read the same UTC period without provisioning. Only diagnostics need the raw rows."""
+    body = {
+        "query": (
+            "query BudgetComparison($start: DateTime!, $end: DateTime!) { "
+            "myself { clientBalance currentSpendPerHr "
+            "dailyCharges(startDate: $start, endDate: $end) { amount updatedAt } } }"
+        ),
+        "variables": {
+            "start": now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat(),
+            "end": now.isoformat(),
+        },
+    }
+    try:
+        reply = request("https://api.runpod.io/graphql", token=key, method="POST", body=body)
+        user = _response(reply)["data"]["myself"]
+        rows = user["dailyCharges"]
+        if not isinstance(rows, list):
+            raise ValueError
+        charged = sum((abs(amount(row["amount"], signed=True)) for row in rows), Decimal(0))
+        return (amount(user["clientBalance"]), amount(user["currentSpendPerHr"]), charged), rows
+    except (KeyError, TypeError, ValueError, ArithmeticError, RuntimeError, HTTPException, OSError):
+        raise BudgetReadError("RunPod legacy budget unavailable") from None
+
+
+def comparison(current, legacy):
+    """Use identical, exact comparisons for the manual probe and admission."""
+    balance, rate, charged = current
+    old_balance, old_rate, old_charged = legacy
+    return dict(balance_matches=balance == old_balance, hourly_spend_matches=rate == old_rate,
+                monthly_charges_match=charged == old_charged)

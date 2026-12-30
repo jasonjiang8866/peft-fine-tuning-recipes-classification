@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pod
+from runpod.qwen import provider
 
 
 class LifecycleTests(unittest.TestCase):
@@ -42,6 +43,24 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in api.call.call_args_list[1:]],
                          ["/billing/balance", "/account/limits"])
         self.assertTrue(all(len(c.args) == 1 and not c.kwargs for c in api.call.call_args_list))
+
+    def test_disputed_or_over_cap_preflight_never_creates_a_pod(self):
+        api = Mock(key="fixture")
+        api.listing.return_value = []
+        api.call.return_value = {
+            "price": {"secure": 2.0}, "dataCenters": [{"id": "r", "availability": "HIGH"}]
+        }
+        with (patch.object(provider, "read_account", return_value=(10, 0, 497)),
+              patch.object(provider, "read_legacy", return_value=((10, 0, 499), [])),
+              self.assertRaisesRegex(RuntimeError, "disagree")):
+            pod.preflight(api, 3.0, 90)
+        with (patch.object(provider, "read_account", return_value=(10, 1, 493)),
+              patch.object(provider, "read_legacy") as old,
+              self.assertRaisesRegex(RuntimeError, "headroom")):
+            pod.preflight(api, 3.0, 300)
+        old.assert_not_called()
+        self.assertEqual(api.call.call_count, 2)
+        self.assertTrue(all(c.args[0].startswith("/catalog/") for c in api.call.call_args_list))
 
     def test_missing_or_nonempty_storage_blocks_before_adopting_pod(self):
         owner = "minimind64m-123-1"
