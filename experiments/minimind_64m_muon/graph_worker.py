@@ -162,6 +162,49 @@ class Accumulator:
         return result
 
 
+class RaceAccumulator(Accumulator):
+    """Use the diagnostic's exact input path. Only the unscored check runs probes."""
+
+    def __init__(self, model, device, train_rows, order, smoke):
+        cuda = device == "cuda"
+        plan = study.PLANS[study.GPU if cuda else study.CPU]
+        check_model(model, plan["width"])
+        super().__init__(model, "graph" if cuda else "static", plan, device)
+        self.capture_ms = 0.
+        self.probes = []
+        self.training_replays = 0
+        self.probe_batches = [train_rows[ix] for ix in order.reshape(-1, plan["batch"])[:2]] if smoke else []
+
+    def update(self, step, raw):
+        if step == self.plan["warmup"] + 1:
+            self.capture_ms = self.capture()
+            if self.probe_batches:
+                self.probes = [self.probe(i, self.probe_batches[i]) for i in (0, 1, 0)]
+        before = self.replays
+        self(raw)
+        self.training_replays += self.replays - before
+        return int(np.count_nonzero(raw[:, 1:])), raw.size
+
+    def evaluate(self, val, micro):
+        self.check_addresses()
+        candidate = self.model.model.forward
+        self.model.model.forward = self.native
+        try:
+            return train.evaluate(self.model, val, micro, self.device)
+        finally:
+            self.model.model.forward = candidate
+            self.check_addresses()
+
+    def finish(self):
+        if self.probe_batches:
+            self.probes.append(self.probe(0, self.probe_batches[0]))
+            study.check_probes(self.probes, self.plan)
+        self.check_addresses()
+        self.model.model.forward = self.native
+        return dict(capture_ms=self.capture_ms, training_replays=self.training_replays,
+                    probe_replays=self.replays - self.training_replays, probes=self.probes)
+
+
 def dataset(cache, plan):
     manifest = cache / "manifest.json"
     verify(manifest, plan["manifest_sha256"])

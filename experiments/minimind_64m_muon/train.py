@@ -1,6 +1,6 @@
 """Run one MiniMind-3 arm. GPU experiments and CPU integration checks use distinct profiles."""
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import hashlib
 import importlib.util
 import json
@@ -219,6 +219,14 @@ def run(args):
     rate, steps = profile(args, config)
     race = args.phase in speedrun.PHASES
     diagnostic = getattr(args, "profile_next", False)
+    slot = getattr(args, "graph_race_slot", None)
+    mode = None
+    if slot is not None:
+        import graph_race
+        from graph_worker import RaceAccumulator
+        if not race or diagnostic or args.layout != "fixed":
+            raise ValueError("Graph Speedrun requires an unprofiled fixed-width speedrun cell")
+        mode = graph_race.execution(args.phase, args.seed, slot, args.arm)
     if diagnostic and args.phase not in ("speed-smoke", "speed-cpu"):
         raise ValueError("Profiling is restricted to unscored Speedrun checks")
     cpu = args.phase in ("cpu-check", "speed-cpu", "scale-cpu")
@@ -250,6 +258,8 @@ def run(args):
         raise ValueError("Incompatible batch size or insufficient unique training documents")
     selected = np.random.default_rng(args.seed).permutation(len(train))[:documents].astype("<i8")
     order = selected[:steps * batch]
+    if mode:
+        graph_race.check_inputs(args.phase, args.seed, sha(manifest_path), hashlib.sha256(order).hexdigest(), gpu)
     if args.phase.startswith("scale-"):
         from cross_scale import check_inputs
         check_inputs(args.phase.removeprefix("scale-"), args.scale_slot, sha(manifest_path),
@@ -262,11 +272,13 @@ def run(args):
     matrices, aux, audit = partition(model, config)
     args.output.mkdir(parents=True, exist_ok=False)
     backend = SDPBackend.MATH if cpu else SDPBackend.FLASH_ATTENTION
-    with sdpa_kernel(backend), (args.output / "eval.jsonl").open("x", buffering=1) as trace:
+    with sdpa_kernel(backend), (args.output / "eval.jsonl").open("x", buffering=1) as trace, ExitStack() as stack:
         baseline, val_tokens = evaluate(model, val, micro, device)
+        replay = None
         def record(step, ce, training_s, wall_s, seen_tokens):
             trace.write(json.dumps(dict(step=step, val_loss=ce, train_s=training_s, wall_s=wall_s,
                                         train_tokens=seen_tokens, val_tokens=val_tokens,
+                                        **({"training_replays": replay.training_replays if replay else 0} if mode else {}),
                                         **({"input_positions": positions} if race else {})), allow_nan=False) + "\n")
         positions = 0
         record(0, baseline, 0., 0., 0)
@@ -274,6 +286,12 @@ def run(args):
             torch.cuda.reset_peak_memory_stats()
         sync()
         begin = segment = time.perf_counter()
+        if mode and not cpu:
+            stream = torch.cuda.Stream()
+            stream.wait_stream(torch.cuda.current_stream())
+            stack.enter_context(torch.cuda.stream(stream))
+        if mode in ("static", "graph"):
+            replay = RaceAccumulator(model, device, train, order, args.phase != "speed-confirm")
         opts = optimizers(args.arm, matrices, aux, rate)
         groups = [group for opt in opts for group in opt.param_groups]
         opt_settings = [{k: v for k, v in group.items() if k != "params"} for group in groups]
@@ -281,21 +299,24 @@ def run(args):
         # Sample the GPU stream only during the unscored smoke. Read after the normal validation sync.
         events = []
         for step in range(1, steps + 1):
-            sample = args.phase == "speed-smoke" and step > 4
+            sample = not mode and args.phase == "speed-smoke" and step > 4
             if sample:
                 start, middle, end = [torch.cuda.Event(enable_timing=True) for _ in range(3)]
                 start.record()
             for group, base in zip(groups, (rate, P["aux_lr"]), strict=True):
                 group["lr"] = base * lr_scale(step, config)
             raw = train[order[(step - 1) * batch:step * batch]]
-            count, slots = accumulate(model, raw, micro, device, grouped=race and args.layout == "grouped")
+            if replay:
+                count, slots = replay.update(step, raw)
+            else:
+                count, slots = accumulate(model, raw, micro, device, grouped=race and args.layout == "grouped")
             positions += slots
             if sample:
                 middle.record()
             torch.nn.utils.clip_grad_norm_(model.parameters(), P["grad_clip"], error_if_nonfinite=True)
             for opt in opts:
                 opt.step()
-                opt.zero_grad(set_to_none=True)
+                opt.zero_grad(set_to_none=replay is None)
             if sample:
                 end.record()
                 events.append((start, middle, end))
@@ -303,10 +324,13 @@ def run(args):
             if step % every == 0:
                 sync()
                 elapsed += time.perf_counter() - segment
-                ce, _ = evaluate(model, val, micro, device)
+                ce, _ = replay.evaluate(val, micro) if replay else evaluate(model, val, micro, device)
                 sync()
                 record(step, ce, elapsed, time.perf_counter() - begin, seen_tokens)
                 segment = time.perf_counter()
+        if mode:
+            evidence = replay.finish() if replay else {}
+            sync()
     source = subprocess.check_output(["git", "-C", str(HERE), "rev-parse", "HEAD"], text=True).strip()
     code_files = ["train.py", "prepare_data.py", "report.py", "run.py", "configs/protocol.json", "configs/splits.json"]
     code_files.append("protocol.py")
@@ -331,6 +355,9 @@ def run(args):
                 parameters=audit, optimizer_settings=opt_settings, eval_sha256=sha(args.output / "eval.jsonl"))
     if race:
         meta.update(layout=args.layout, input_positions=positions)
+    if mode:
+        meta["graph_race"] = dict(slot=slot, mode=mode, **evidence)
+        code_hashes.update({name: sha(HERE / name) for name in graph_race.EXTRA_FILES})
     if args.phase.startswith("scale-"):
         meta.update(scale_slot=args.scale_slot, input_positions=positions)
     if events:
@@ -360,6 +387,7 @@ if __name__ == "__main__":
                                            "scale-cpu", "scale-pilot", "scale-confirm",
                                            *speedrun.PHASES), required=True)
     parser.add_argument("--scale-slot", type=int)
+    parser.add_argument("--graph-race-slot", type=int)
     parser.add_argument("--layout", choices=speedrun.LAYOUTS)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--matrix-lr", type=float)

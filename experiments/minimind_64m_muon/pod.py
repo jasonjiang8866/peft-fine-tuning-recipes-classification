@@ -14,6 +14,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
+import graph_race
 import speedrun
 import speedrun_graph
 from protocol import GPU_STAGES, HERE, P, STUDIES, fingerprint
@@ -24,6 +25,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from runpod.qwen.provider import REPOSITORY, Runpod, budget, finite, identity, request, require_unmounted
 
 
+PROGRESS = {speedrun.FULL: speedrun, graph_race.FULL: graph_race}
 OUT = Path("minimind-evidence")
 IMAGE = json.loads((REPO_ROOT / "runpod/pod-template.json").read_text())["container_image"]
 GPU = "NVIDIA GeForce RTX 4090"
@@ -55,6 +57,8 @@ def preflight(api, usd, minutes):
         raise RuntimeError("No eligible secure RTX 4090 placement")
     rate = catalog.get("price", {}).get("secure")
     seconds = work_seconds(usd, minutes, rate)
+    if os.environ.get("MINIMIND_STAGE") == graph_race.FULL:
+        print(f"RTX 4090 | eligible regions {len(regions)} | USD {rate}/h | work window {seconds}s", flush=True)
     return dict(rate=rate, gpu=GPU, requested_regions=regions, min_cuda="12.8", image=IMAGE,
                 total_usd=usd, total_minutes=minutes, max_work_s=seconds, cleanup_reserve_s=CLEANUP_S,
                 extras_reserve_usd=EXTRAS, budget=budget(api, reserve=usd, horizon_minutes=minutes))
@@ -111,9 +115,9 @@ def receive(result, stage, sha):
         speedrun_graph.verify(folder, stage, sha, manifest_sha)
         save(OUT / "checksums.json", {name: files[name]["sha256"] for name in sorted(expected)})
         return
-    race = stage in (speedrun.SMOKE, speedrun.FULL, speedrun.PROFILE)
+    race = stage in (*PROGRESS, speedrun.SMOKE, speedrun.PROFILE)
     expected = {"manifest.json", "speedrun.json" if race else "pair.json"}
-    runs = speedrun.paths(stage) if race else [f"smoke/{arm}" for arm in ARMS]
+    runs = PROGRESS.get(stage, speedrun).paths(stage) if race else [f"smoke/{arm}" for arm in ARMS]
     if stage in STUDIES:
         expected.update(("frozen.json", "report.json", "paired.csv", "validation-loss.png"))
         runs += [f"screen/{screen_name(arm, rate)}" for arm in ARMS for rate in config[arm + "_rates"]] + ["reference"]
@@ -123,11 +127,14 @@ def receive(result, stage, sha):
         expected.update(f"{r}/timeline.json" for r in runs)
     manifest_sha = read_files(folder, files, expected)
     if race:
-        summary = speedrun.summarize(folder, stage, sha, manifest_sha, GPU)
-        if summary != json.loads((folder / "speedrun.json").read_text()):
-            raise ValueError("Returned speedrun report does not reproduce")
+        if stage == graph_race.FULL:
+            graph_race.verify(folder, stage, sha)
+        else:
+            summary = speedrun.summarize(folder, stage, sha, manifest_sha, GPU)
+            if summary != json.loads((folder / "speedrun.json").read_text()):
+                raise ValueError("Returned speedrun report does not reproduce")
         partial = OUT / "partial"
-        if stage == speedrun.FULL and partial.is_dir():
+        if stage in PROGRESS and partial.is_dir():
             saved = json.loads((partial / "unscored.json").read_text())
             n = saved["completed"]
             names = {"manifest.json"} | {f"{r}/{f}" for r in runs[:n] for f in ("run.json", "eval.jsonl")}
@@ -186,12 +193,12 @@ def validate_study(folder, stage, sha, manifest_sha, config):
             raise ValueError("Returned study report does not reproduce")
 
 
-def receive_progress(response, offset, sha):
+def receive_progress(response, offset, sha, stage=speedrun.FULL):
     """Validate contiguous completed arms before advancing the controller's cursor."""
     count, files = response["completed"], response["pending"]
-    runs = speedrun.paths(speedrun.FULL)
+    runs = PROGRESS[stage].paths(stage)
     if (response["offset"] != offset or type(count) is not int or not offset <= count <= len(runs)
-            or response["stage"] != speedrun.FULL or response["commit"] != sha):
+            or response["stage"] != stage or response["commit"] != sha):
         raise ValueError("Invalid speedrun progress")
     if count == offset:
         if files:
@@ -213,15 +220,21 @@ def receive_progress(response, offset, sha):
         gpu = previous.get("gpu_uuid")
         for name in fresh:
             phase, seed, cell = name.split("/")
-            layout, arm = cell.split("-")
-            meta, rows = read_run(folder / name)
-            check_protocol(meta, speedrun.CONFIG, "eval")
-            speedrun.check_positions(meta, rows)
-            if ((meta["phase"], meta["seed"], meta["layout"], meta["arm"], meta["matrix_lr"], meta["updates"],
-                 meta["git_sha"], meta["manifest_sha256"], meta["gpu"]["name"]) !=
-                    (phase, int(seed), layout, arm, speedrun.PLAN["rates"][arm], speedrun.steps(phase, int(seed)),
-                     sha, manifest_sha, GPU)):
-                raise ValueError("Partial trajectory provenance mismatch")
+            if stage == graph_race.FULL:
+                slot = next(cells.index(cell) for p, s, cells in graph_race.blocks(stage) if (p, s) == (phase, int(seed)))
+                meta, _ = graph_race.check_cell(folder / name, phase, int(seed), cell, slot, sha)
+                if meta["manifest_sha256"] != manifest_sha:
+                    raise ValueError("Partial race manifest mismatch")
+            else:
+                layout, arm = cell.split("-")
+                meta, rows = read_run(folder / name)
+                check_protocol(meta, speedrun.CONFIG, "eval")
+                speedrun.check_positions(meta, rows)
+                if ((meta["phase"], meta["seed"], meta["layout"], meta["arm"], meta["matrix_lr"], meta["updates"],
+                     meta["git_sha"], meta["manifest_sha256"], meta["gpu"]["name"]) !=
+                        (phase, int(seed), layout, arm, speedrun.PLAN["rates"][arm], speedrun.steps(phase, int(seed)),
+                         sha, manifest_sha, GPU)):
+                    raise ValueError("Partial trajectory provenance mismatch")
             gpu = gpu or meta["gpu"]["uuid"]
             if not gpu or meta["gpu"]["uuid"] != gpu:
                 raise ValueError("GPU changed during the transfer")
@@ -277,7 +290,7 @@ def launch(api, owner, sha, stage, offer):
     offset = 0
     while time.time() + 30 < deadline:
         try:
-            suffix = f"/{offset}" if stage == speedrun.FULL else ""
+            suffix = f"/{offset}" if stage in PROGRESS else ""
             response = request(f"https://{pod_id}-8888.proxy.runpod.net/result{suffix}", token=token)
         except RuntimeError:
             time.sleep(5)
@@ -286,8 +299,8 @@ def launch(api, owner, sha, stage, offer):
             raise ValueError("Worker identity mismatch")
         # Show only known phase labels and counters. Hold back all CE values until acceptance.
         phase = response.get("stage")
-        if stage == speedrun.FULL and phase == stage and response["status"] in ("running", "failed"):
-            offset = receive_progress(response, offset, sha)
+        if stage in PROGRESS and phase == stage and response["status"] in ("running", "failed"):
+            offset = receive_progress(response, offset, sha, stage)
         if response["status"] == "running" and phase in ("dependencies", "prepare", stage):
             count = response.get("completed", 0)
             if type(count) is int and count >= 0 and (phase, count) != progress:

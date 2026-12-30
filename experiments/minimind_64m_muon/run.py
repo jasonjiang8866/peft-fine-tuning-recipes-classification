@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+import graph_race
 import speedrun
 import speedrun_graph
 from protocol import CPU_STAGES, GPU_STAGES, HERE, STUDIES
@@ -12,6 +13,8 @@ from report import ARMS, check_protocol, freeze, paired_summary, read_run, refer
 
 
 def run_stage(stage, cache, out):
+    if stage in graph_race.STAGES:
+        return graph_race.run_stage(stage, cache, out)
     if stage in speedrun_graph.PLANS:
         return speedrun_graph.run_stage(stage, cache, out)
     if stage in speedrun.STAGES:
