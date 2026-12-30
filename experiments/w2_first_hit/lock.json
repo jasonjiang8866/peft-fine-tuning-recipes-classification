@@ -1,0 +1,14 @@
+{
+  "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+  "revision": "c03e6d358207e414f1eca0bb1891e29f1db0e242",
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "system": "You are a coding assistant. Follow the user\u2019s output format exactly.",
+  "max_new_tokens": 768,
+  "prompt_sha256": "0c2523ea7b901a06e715645b51df9cfa2340fea4656444e90a3f90835da87356",
+  "shards": {
+    "model-00001-of-00004.safetensors": "0b6f069918b07c064cbba8ae4f00f529aa9bbf84b7cdfcb7fc2694a40f6aa8ef",
+    "model-00002-of-00004.safetensors": "c3d46733e7aa054ea7b063fbccd0a5a08446e7bd1814bef26936c5aa1331da62",
+    "model-00003-of-00004.safetensors": "9fe45dacee087385b3d2d6dd27a7413a8a56d95f145772facc148fa86fc73446",
+    "model-00004-of-00004.safetensors": "5aa6e5cbe642377fd441fb4e60e83cca96b2bcd9820e245b9ea06d94653f17f2"
+  }
+}
