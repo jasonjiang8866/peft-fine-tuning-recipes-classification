@@ -57,7 +57,7 @@ def preflight(api, usd, minutes):
     seconds = work_seconds(usd, minutes, rate)
     return dict(rate=rate, gpu=GPU, requested_regions=regions, min_cuda="12.8", image=IMAGE,
                 total_usd=usd, total_minutes=minutes, max_work_s=seconds, cleanup_reserve_s=CLEANUP_S,
-                extras_reserve_usd=EXTRAS, budget=budget(api, reserve=usd))
+                extras_reserve_usd=EXTRAS, budget=budget(api, reserve=usd, horizon_minutes=minutes))
 
 
 def cleanup(api, owner):

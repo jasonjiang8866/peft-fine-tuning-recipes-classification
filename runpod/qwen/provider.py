@@ -9,6 +9,11 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+if __package__:  # MiniMind imports this provider as a package.
+    from .account_budget import amount, comparison, read_account, read_legacy
+else:  # Qwen also runs controller.py directly.
+    from account_budget import amount, comparison, read_account, read_legacy
+
 API = "https://api.runpod.io/v2"
 REPOSITORY = "jasonjiang8866/peft-fine-tuning-recipes-classification"
 
@@ -96,24 +101,26 @@ def identity():
     return run + "-" + attempt
 
 
-def budget(api, reserve=1):
+def budget(api, reserve=1, *, horizon_minutes=60):
+    """Reject disputed snapshots before any paid request. No fallback or second REST read."""
     if not finite(reserve, .01):
         raise ValueError("Invalid budget reserve")
+    if type(horizon_minutes) is not int or not 1 <= horizon_minutes <= 300:
+        raise ValueError("Invalid budget horizon")
+    minutes = max(60, horizon_minutes)
     now = datetime.now(timezone.utc)
-    result = request("https://api.runpod.io/graphql", token=api.key, method="POST", body={
-        "query": "query SmokeBudget($start: DateTime!, $end: DateTime!) { myself { clientBalance currentSpendPerHr dailyCharges(startDate: $start, endDate: $end) { amount } } }",
-        "variables": {"start": now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat(), "end": now.isoformat()}})
-    if result.get("errors"):
-        raise RuntimeError("Budget query failed")
-    account = result.get("data", {}).get("myself") or {}
-    balance, spend, charges = account.get("clientBalance"), account.get("currentSpendPerHr"), account.get("dailyCharges")
-    if not finite(balance) or not finite(spend) or not isinstance(charges, list):
-        raise RuntimeError("Missing budget information")
-    amounts = [c.get("amount") for c in charges if isinstance(c, dict)]
-    if len(amounts) != len(charges) or not all(finite(x, -math.inf) for x in amounts):
-        raise RuntimeError("Invalid billing history")
-    if balance < reserve or sum(abs(x) for x in amounts) + spend + reserve > 500:
+    current = read_account(api.call, now)
+    balance, spend, charged = current
+    required = amount(reserve)
+    # Multiply both sides by 60 to avoid rounding a fractional number of hours.
+    if balance < required or (charged + required) * 60 + spend * minutes > 500 * 60:
         raise RuntimeError("Insufficient experiment reserve or $500 monthly budget headroom")
+    legacy, _ = read_legacy(request, api.key, now)
+    if not all(comparison(current, legacy).values()):
+        raise RuntimeError("RunPod account snapshots disagree. Allocation blocked.")
+    if datetime.now(timezone.utc).date() != now.date():
+        raise RuntimeError("UTC billing date changed during budget check")
     return {"reserve_usd": reserve, "monthly_budget_usd": 500, "balance_sufficient": True,
             "month_headroom_sufficient": True, "month_basis": "UTC", "checked_utc": now.isoformat(),
+            "projection_minutes": minutes, "comparison_passed": True,
             "scope": "reported charges; billing may lag; storage/request fees additional"}

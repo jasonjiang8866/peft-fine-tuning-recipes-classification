@@ -12,6 +12,7 @@ from runpod import validate
 
 with patch.object(sys, "path", [str(validate.ROOT / "runpod/qwen"), *sys.path]):
     import controller
+    import provider
     import weight_archive
     import worker
     from profiles import TRANSFER, profile, stages_for
@@ -49,12 +50,47 @@ class TransferSmokeTests(unittest.TestCase):
         self.assertEqual(controller.allocation_minutes(2., .89, TRANSFER), 25)
         self.assertEqual(controller.allocation_minutes(2., 2., TRANSFER), 25)
         self.assertEqual(controller.allocation_minutes(1.5, 2., TRANSFER), 10)
+        self.assertEqual(controller.horizon_minutes(TRANSFER), 30)
+        self.assertEqual(controller.horizon_minutes(weight_archive.DUAL), 90)
+        self.assertEqual(controller.horizon_minutes("all"), 110)
         with self.assertRaisesRegex(ValueError, "USD 2"):
             controller.allocation_minutes(2.01, .89, TRANSFER)
         for field in ("snapshot_seconds", "save_predictions", "eval_splits"):
             validate.write_json(path, {k: v for k, v in cfg.items() if k != field})
             with self.assertRaises(ValueError):
                 validate.read_config(path)
+
+    def test_disputed_account_stops_before_saving_or_creating_a_pod(self):
+        api = Mock(key="fixture")
+        api.listing.return_value = []
+        api.call.return_value = {
+            "price": {"secure": 2.0}, "dataCenters": [{"id": "r", "availability": "HIGH"}]
+        }
+        with (patch.object(provider, "read_account", return_value=(10, 0, 497)) as rest,
+              patch.object(provider, "read_legacy", return_value=((10, 0, 499), [])) as old,
+              self.assertRaisesRegex(RuntimeError, "disagree")):
+            controller.run(api)
+        self.assertEqual(rest.call_count, 1)
+        self.assertEqual(old.call_count, 1)
+        self.assertEqual(rest.call_args.args[1], old.call_args.args[2])
+        self.assertEqual(api.call.call_count, 1)
+        self.assertTrue(api.call.call_args.args[0].startswith("/catalog/"))
+        self.assertFalse(self.out.exists())
+
+    def test_cheaper_confirmed_rate_cannot_escape_budget_projection(self):
+        api = Mock(key="fixture")
+        api.listing.return_value = []
+        api.call.return_value = {
+            "price": {"secure": 2.0}, "dataCenters": [{"id": "r", "availability": "HIGH"}]
+        }
+        with (patch.dict(os.environ, QWEN_SCOPE=weight_archive.DUAL, QWEN_REMAINING_USD="3"),
+              patch.object(provider, "read_account", return_value=(10, 2, 495)),
+              patch.object(provider, "read_legacy") as old,
+              self.assertRaisesRegex(RuntimeError, "headroom")):
+            controller.run(api)
+        old.assert_not_called()
+        self.assertEqual(api.call.call_count, 1)
+        self.assertFalse(self.out.exists())
 
     def prepare(self):
         cfg = dict(self.cfg, data_sha256={"train": "c" * 64, "validation": "d" * 64})

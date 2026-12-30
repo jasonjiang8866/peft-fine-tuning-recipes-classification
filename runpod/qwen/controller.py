@@ -106,18 +106,24 @@ def valid_id(value):
     return isinstance(value, str) and re.fullmatch("[A-Za-z0-9_-]+", value) is not None
 
 
+def horizon_minutes(scope):
+    # The confirmed rate can be lower than the initial quote. Cover the entire
+    # authorized window, including cleanup, before creating a Pod.
+    if scope == TRANSFER:
+        return 30
+    if scope in (EQUAL_TIME, *PROBED_SCOPES):
+        return 90
+    return 110
+
+
 def allocation_minutes(remaining, rate, scope=None):
     if not finite(remaining, .01) or remaining > 5 or not finite(rate, .001) or rate > RATE_CAP:
         raise ValueError("Invalid experiment allowance or hourly rate")
-    limit = 105
-    if scope == TRANSFER:
-        if remaining > 2:
-            raise ValueError("Transfer smoke allowance exceeds USD 2")
-        limit = 30 - CLEANUP_MINUTES
-    elif scope in (EQUAL_TIME, *PROBED_SCOPES):
-        if remaining > 3:
-            raise ValueError("Experiment allowance exceeds USD 3")
-        limit = 90 - CLEANUP_MINUTES
+    if scope == TRANSFER and remaining > 2:
+        raise ValueError("Transfer smoke allowance exceeds USD 2")
+    if scope in (EQUAL_TIME, *PROBED_SCOPES) and remaining > 3:
+        raise ValueError("Experiment allowance exceeds USD 3")
+    limit = horizon_minutes(scope) - CLEANUP_MINUTES
     minutes = min(limit, math.floor((remaining - EXTRAS_USD) * 60 / rate) - CLEANUP_MINUTES)
     if minutes < 1:
         raise ValueError("Remaining allowance cannot fund allocation and cleanup")
@@ -268,7 +274,7 @@ def run(api):
     remaining = float(os.environ["QWEN_REMAINING_USD"])
     gpu, rate, regions = select(api, GPUS[:1] if scope == SWEEP or scope in TWO_B_SEEDS else GPUS)
     minutes = allocation_minutes(remaining, rate, scope)
-    save("budget.json", budget(api, reserve=remaining))
+    save("budget.json", budget(api, reserve=remaining, horizon_minutes=horizon_minutes(scope)))
     state = dict(started=time.time(), owner=OWNER, gpu=gpu, rate=rate, regions=regions, image=IMAGE, sha=sha,
                  scope=scope, remaining_usd=remaining, allocation_minutes=minutes)
     # Match the reference region when currently available. The speed probe applies in every region.
