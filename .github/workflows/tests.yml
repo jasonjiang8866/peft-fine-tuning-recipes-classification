@@ -22,9 +22,12 @@ jobs:
       - name: Dependency-free regressions (site packages disabled)
         run: python -S -m unittest discover -s tests -v
       - name: Compile training entry points
-        run: python -m py_compile benchmark_muon.py training.py runpod/validate.py
-      - name: Validate RunPod shell scripts
-        run: bash -n runpod/bootstrap.sh runpod/run.sh runpod/container-start.sh
+        run: python -m py_compile benchmark_muon.py training.py runpod/validate.py local_gpu/smoke.py
+      - name: Validate RunPod and local GPU shell scripts
+        run: |
+          for script in runpod/bootstrap.sh runpod/run.sh runpod/container-start.sh local_gpu/bootstrap.sh; do
+            bash -n "$script"
+          done
 
   notebook-export:
     runs-on: ubuntu-24.04
